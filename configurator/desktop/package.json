@@ -1,6 +1,6 @@
 {
   "name": "beef-board-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Windows desktop configurator for Beef Board",
   "author": "Beef Board contributors",
   "license": "GPL-3.0-only",
@@ -44,7 +44,7 @@
       "signAndEditExecutable": false
     },
     "portable": {
-      "artifactName": "Beef Board Configurator V1.00.exe",
+      "artifactName": "Beef-Board-Configurator-V1.01.exe",
       "unpackDirName": false
     },
     "extraResources": [
@@ -60,7 +60,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",
-    "electron": "44.3.0",
-    "electron-builder": "26.15.3"
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
   }
 }

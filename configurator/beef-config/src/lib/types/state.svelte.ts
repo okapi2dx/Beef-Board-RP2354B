@@ -1,5 +1,5 @@
 import { DfuDevice } from "$lib/types/dfu";
-import { detectDevice, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } from "$lib/types/hid";
+import { at90ReconnectIdentities, detectDevice, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } from "$lib/types/hid";
 import type { BoardInfo } from "$lib/types/board";
 
 class AppState {
@@ -77,7 +77,7 @@ export async function reconnectDfuDevice(): Promise<void> {
       const dfu = await DfuDevice.connect();
       if (dfu) {
         await dfu.startApplication();
-        await waitForReconnection(20000);
+        await waitForReconnection(20000, at90ReconnectIdentities);
         appState.dfuReconnectAvailable = false;
         return;
       }
@@ -91,7 +91,7 @@ export async function reconnectDfuDevice(): Promise<void> {
       const result = await window.beefNative.restartDfu();
       nativeExitCode = result.exitCode;
       if (result.success) {
-        await waitForReconnection(20000);
+        await waitForReconnection(20000, at90ReconnectIdentities);
         appState.dfuReconnectAvailable = false;
         return;
       }
@@ -100,7 +100,7 @@ export async function reconnectDfuDevice(): Promise<void> {
       // driver combinations can therefore return a non-zero exit code even
       // though the controller already reached normal HID mode.
       try {
-        await waitForReconnection(6000);
+        await waitForReconnection(6000, at90ReconnectIdentities);
         appState.dfuReconnectAvailable = false;
         return;
       } catch {

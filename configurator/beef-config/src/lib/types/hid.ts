@@ -122,6 +122,12 @@ const beefHidFilters: HIDDeviceFilter[] = [
   { vendorId: 0x1ccf, productId: 0x8048, usagePage: BEEF_CONFIG_USAGE_PAGE, usage: BEEF_CONFIG_USAGE }  // IIDX Premium
 ];
 
+export const at90ReconnectIdentities = [
+  { vendorId: 0xfeed, productId: 0x0000 },
+  { vendorId: 0x1ccf, productId: 0x1018 },
+  { vendorId: 0x1ccf, productId: 0x8048 },
+];
+
 function hasConfigCollection(device: HIDDevice): boolean {
   return device.collections.some((collection) =>
     collection.usagePage === BEEF_CONFIG_USAGE_PAGE && collection.usage === BEEF_CONFIG_USAGE);
@@ -359,6 +365,18 @@ export async function sendCommand(command: Command): Promise<void> {
   }
 
   try {
+    const device=appState.device;
+    await prepareSettingsDisconnect();
+    if(device!==appState.device)throw new Error('Device changed before command');
+    const commandData = new Uint8Array([command]);
+    await withTimeout(device.sendFeatureReport(ReportId.Command, commandData), 1500, 'Command report');
+  } catch (err) {
+    throw new Error(`Failed to send command: ${err}`, { cause: err });
+  }
+}
+
+export async function prepareSettingsDisconnect(): Promise<void> {
+  if (!appState.device) return;
     const device = appState.device;
     const { flushPendingConfigWrites } = await import('$lib/types/config.svelte');
     await withTimeout(flushPendingConfigWrites(), 2000, 'Pending config write');
@@ -378,9 +396,4 @@ export async function sendCommand(command: Command): Promise<void> {
     }
     if (!ready) throw new Error('Controller did not finish saving settings');
     if (device !== appState.device) throw new Error('Device changed before command');
-    const commandData = new Uint8Array([command]);
-    await withTimeout(device.sendFeatureReport(ReportId.Command, commandData), 1500, 'Command report');
-  } catch (err) {
-    throw new Error(`Failed to send command: ${err}`, { cause: err });
-  }
 }

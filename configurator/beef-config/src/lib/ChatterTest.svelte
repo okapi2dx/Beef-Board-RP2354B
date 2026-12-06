@@ -122,6 +122,8 @@
 
 	function withCurrentSetting(entry: (typeof edgeEvents)[number]): (typeof edgeEvents)[number] {
 		const threshold = currentThresholds[entry.phase][entry.buttonIndex];
+		// Keep the captured firmware judgment when the threshold has not changed.
+		if (threshold === entry.threshold) return entry;
 		const cached = evaluatedEntries.get(entry);
 		if (cached?.threshold === threshold) return cached;
 		const evaluated = { ...entry, threshold, chatter: entry.candidate && threshold > 0 && entry.phaseElapsed !== undefined && entry.phaseElapsed < threshold };

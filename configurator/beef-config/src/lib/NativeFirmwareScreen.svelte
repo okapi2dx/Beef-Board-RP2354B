@@ -4,7 +4,7 @@
   import { Button } from '$lib/components/ui/button';
   import * as AlertDialog from '$lib/components/ui/alert-dialog';
   import { appState, onDisconnect } from '$lib/types/state.svelte';
-  import { Command, sendCommand, waitForReconnection } from '$lib/types/hid';
+  import { at90ReconnectIdentities, Command, sendCommand, waitForReconnection } from '$lib/types/hid';
   import { tr } from '$lib/types/locale.svelte';
   import { formatDisplayVersion } from '$lib/types/version';
   let selected = $state<{ name: string; bytes: number; commitHash: string | null; version: string | null } | null>(null);
@@ -44,14 +44,13 @@
         message = `書き込みに失敗しました（終了コード: ${result.exitCode}）。下のログを確認してください。`;
         return;
       }
-      if (!result.restartSuccess) {
-        message = '書き込み・照合は完了しましたが、通常モードの起動に失敗しました。';
-        appState.error = `START_APPに失敗しました（終了コード: ${result.restartExitCode ?? 'unknown'}）。`;
-        return;
-      }
-
       message = '書き込み・照合が完了しました。通常モードのUSB再接続を待っています…';
-      await waitForReconnection(20000);
+      try {
+        await waitForReconnection(20000, at90ReconnectIdentities);
+      } catch (err) {
+        if (!result.restartSuccess) throw new Error(`START_APP 終了コード ${result.restartExitCode ?? '不明'} / ${err}`);
+        throw err;
+      }
       appState.dfuReconnectAvailable = false;
       message = '書き込みが完了し、通常モードへ自動再接続しました。';
     } catch (err) {

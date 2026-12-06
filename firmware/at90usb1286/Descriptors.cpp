@@ -1,4 +1,5 @@
 #include "Descriptors.h"
+#include "dxoller_usb.h"
 
 const USB_Descriptor_HIDReport_Datatype_t* JoystickHIDReport;
 uint16_t SizeOfJoystickHIDReport;
@@ -116,12 +117,12 @@ uint16_t CALLBACK_USB_GetDescriptor(const uint16_t wValue,
           Size    = sizeof(KeyboardHIDReport);
           break;
         case INTERFACE_ID_Mouse:
-          Address = &MouseHIDReport;
-          Size    = sizeof(MouseHIDReport);
+          Address = dxoller_mode ? DxollerMouseHIDReport : MouseHIDReport;
+          Size    = dxoller_mode ? sizeof(DxollerMouseHIDReport) : sizeof(MouseHIDReport);
           break;
         case INTERFACE_ID_Config:
-          Address = &ConfigHIDReport;
-          Size    = sizeof(ConfigHIDReport);
+          Address = dxoller_mode ? DxollerHIDReport : ConfigHIDReport;
+          Size = dxoller_mode ? sizeof(DxollerHIDReport) : sizeof(ConfigHIDReport);
           break;
         case INTERFACE_ID_Lights:
           if (SizeOfLightsHIDReport > 0) {

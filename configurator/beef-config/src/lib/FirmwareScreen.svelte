@@ -8,7 +8,7 @@
   import { Progress } from '$lib/components/ui/progress';
   import * as AlertDialog from '$lib/components/ui/alert-dialog';
   import { ATMEL_MAX_TRANSFER_SIZE, DfuDevice } from '$lib/types/dfu';
-  import { Command, readFirmwareInfo, sendCommand, type FirmwareInfo } from '$lib/types/hid';
+  import { at90ReconnectIdentities, Command, readFirmwareInfo, sendCommand, waitForReconnection, type FirmwareInfo } from '$lib/types/hid';
   import { appState, onDisconnect } from '$lib/types/state.svelte';
   import { formatDisplayVersion } from '$lib/types/version';
 
@@ -108,7 +108,8 @@
     window.addEventListener('beforeunload', blockClose);
     try {
       await device.downloadFirmware(firmware);
-      finished = true; message = '書き込みが完了しました。';
+      finished = true;
+      await restartAfterFlash(device);
     } catch (err) { appState.error = `書き込みに失敗しました。接続を確認し、再試行してください: ${err}`; }
     finally { busy = false; window.removeEventListener('beforeunload', blockClose); }
   }
@@ -116,16 +117,26 @@
   async function restart() {
     if (!device || busy) return;
     busy = true;
+    try { await restartAfterFlash(device); }
+    finally { busy = false; }
+  }
+
+  async function restartAfterFlash(current: DfuDevice) {
+    message = '書き込みが完了しました。基板の再接続を待っています…';
+    let restartError: unknown;
+    try { await current.startApplication(); }
+    catch (err) { restartError = err; }
     try {
-      const current = device;
-      await current.startApplication();
+      await waitForReconnection(20000, at90ReconnectIdentities);
       device = undefined;
       await current.device.close().catch(() => {});
-      await onDisconnect();
       finished = false;
-      message = '通常モードで再起動しました。Configタブから接続してください。';
-    } catch (err) { appState.error = `再起動できません。USBを接続し直してください: ${err}`; }
-    finally { busy = false; }
+      appState.dfuReconnectAvailable = false;
+      message = '書き込みが完了し、基板に自動再接続しました。';
+    } catch (err) {
+      message = '書き込みは完了しましたが、再接続できませんでした。';
+      appState.error = restartError ? `${restartError} / ${err}` : String(err);
+    }
   }
 </script>
 

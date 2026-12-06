@@ -2,12 +2,18 @@
 #include <avr/interrupt.h>
 #include <util/atomic.h>
 #include "button_led_pwm.h"
+#if DXOLLER_COMPAT
+#include "axis.h"
+#endif
 
 namespace { volatile uint8_t duty[11] = {}; uint8_t phase = 0; }
 
 // Timer3: 20 kHz steps, 100 steps per PWM period = 200 Hz.
 // Dedicated bit writes preserve input pullups and the RGB pins sharing ports.
 ISR(TIMER3_COMPA_vect) {
+#if DXOLLER_COMPAT
+  dxoller_encoder_sample();
+#endif
   if (++phase == 100) phase = 0;
 #define LED(i, port, bit) if (phase < duty[i]) port |= _BV(bit); else port &= ~_BV(bit)
   LED(0, PORTE, 1); LED(1, PORTB, 7); LED(2, PORTD, 5);

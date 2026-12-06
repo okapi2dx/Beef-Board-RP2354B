@@ -1,4 +1,6 @@
 #include "config.h"
+#include "dxoller_usb.h"
+#include "dxoller_settings.h"
 #include "hid.h"
 #include "rgb_helper.h"
 #include "devices/iidx/iidx_rgb_manager.h"
@@ -107,6 +109,15 @@ namespace RgbHelper {
     return true;
   }
 
-  void show_tt() { if (num_tt_leds) tt_controller->showLeds(); }
+  void show_tt() {
+    if(!num_tt_leds)return;
+#if DXOLLER_COMPAT
+    if(dxoller_mode) {
+      tt_controller->showLeds((uint16_t(dxoller_effective_word(7,dxoller_ring_percent()))*255u+50u)/100u);
+      return;
+    }
+#endif
+    tt_controller->showLeds();
+  }
   void show_bar() { if (num_bar_leds) bar_controller->showLeds(); }
 }

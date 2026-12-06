@@ -8,6 +8,9 @@
 
 #include "devices/iidx/iidx_usb.h"
 #include "Descriptors.h"
+#include "dxoller_usb.h"
+#include "dxoller_settings.h"
+#include "usb_mode.h"
 
 #include "axis.h"
 #include "beef.h"
@@ -84,9 +87,12 @@ static uint16_t sample_physical_buttons() {
 void application_jump_check() {
   // Check if the reset source was from the watchdog
   // and if we received a command/button combo to reset to bootloader
-  if ((MCUSR & (1 << WDRF)) && run_bootloader) {
-    MCUSR &= ~(1 << WDRF);
-    wdt_disable();
+  const bool enter_bootloader = (MCUSR & (1 << WDRF)) && run_bootloader;
+  // A watchdog reset leaves the watchdog enabled at its shortest timeout.
+  // Disable it before the C runtime initializes RAM and global objects.
+  MCUSR &= ~(1 << WDRF);
+  wdt_disable();
+  if (enter_bootloader) {
 
     run_bootloader = false;
     jump_to_bootloader();
@@ -95,7 +101,7 @@ void application_jump_check() {
 
 void reboot() {
   USB_Detach();
-  wdt_enable(WDTO_250MS);
+  wdt_enable(WDTO_500MS);
   while (true);
 }
 
@@ -133,7 +139,17 @@ void handle_command() {
 int main() {
   setup_hardware();
 
+#if DXOLLER_COMPAT
+  // Select storage before loading/migrating settings and before RGB/USB init.
+  const uint16_t boot_buttons=sample_physical_buttons();
+  dxoller_mode=usb_mode_saved();
+  if(boot_buttons==(BUTTON_3|BUTTON_8))dxoller_mode=true;
+  if(boot_buttons==(BUTTON_4|BUTTON_8))dxoller_mode=false;
+#endif
   config_init(&current_config);
+#if DXOLLER_COMPAT
+  if(dxoller_mode)dxoller_encoder_begin();
+#endif
   RgbHelper::init(current_config);
   usb_init(current_config);
   beef_button_chatter_init(&button_chatter, sample_physical_buttons());
@@ -142,6 +158,13 @@ int main() {
   timer_arm(&lights_out_state.hid_expiry_timer, 0);
 
   while (true) {
+#if DXOLLER_COMPAT
+    {uint32_t now;ATOMIC_BLOCK(ATOMIC_RESTORESTATE){now=milliseconds;}usb_mode_task(now);}
+#endif
+#if DXOLLER_COMPAT
+    if(dxoller_mode){uint32_t now;ATOMIC_BLOCK(ATOMIC_RESTORESTATE){now=milliseconds;}
+      if(dxoller_usb_reconnect_task(now))sleep=false;}
+#endif
     if (sleep) {
       continue;
     }
@@ -151,13 +174,14 @@ int main() {
     // Sample physical inputs before servicing USB. This prevents a host-side
     // transfer from delaying the first observation of a short button press.
     process_buttons();
-    process_combos();
+    if (!dxoller_mode) process_combos();
     // Generate turntable/axis state before servicing the HID IN endpoint so
     // digital TT buttons are included in the report sent during this loop.
     usb_handler->update(current_config);
     usb_handler->usb_task(current_config);
     // Non-blocking interrupt-IN diagnostics for the desktop monitor.
-    HID_Device_USBTask(&config_hid_report.HID_Interface);
+    if (dxoller_mode) dxoller_usb_task();
+    else HID_Device_USBTask(&config_hid_report.HID_Interface);
   }
 }
 
@@ -225,6 +249,9 @@ void setup_hardware() {
 }
 
 void usb_init(config &config) {
+#if DXOLLER_COMPAT
+  if (!dxoller_mode)
+#endif
   switch (button_state) {
     case BUTTON_1 | BUTTON_8:
       set_controller_type(config, ControllerType::Default);
@@ -260,7 +287,12 @@ void init_controller_io(const config &config) {
   }
 }
 
+#if DXOLLER_COMPAT
+void EVENT_USB_Device_Disconnect() { dxoller_usb_reset(); }
+#endif
+
 void EVENT_USB_Device_Suspend() {
+  dxoller_usb_reset();
   sleep = true;
   clear_all_lights();
 }
@@ -271,6 +303,7 @@ void EVENT_USB_Device_WakeUp() {
 
 // event handler for USB config change event
 void EVENT_USB_Device_ConfigurationChanged() {
+  dxoller_usb_reset();
   // setup HID report endpoints
   Endpoint_ConfigureEndpoint(JOYSTICK_IN_EPADDR, EP_TYPE_INTERRUPT, HID_EPSIZE, 1);
   Endpoint_ConfigureEndpoint(JOYSTICK_OUT_EPADDR, EP_TYPE_INTERRUPT, HID_EPSIZE, 1);
@@ -283,6 +316,10 @@ void EVENT_USB_Device_ConfigurationChanged() {
 }
 
 void EVENT_USB_Device_ControlRequest() {
+#if DXOLLER_COMPAT
+  if(usb_mode_control())return;
+#endif
+  if (dxoller_mode && dxoller_usb_control()) return;
   HID_Device_ProcessControlRequest(&config_hid_report.HID_Interface);
 }
 
@@ -495,7 +532,11 @@ void update_button_lighting(uint16_t led_state) {
     led_state = button_state;
   }
 
-  if (current_config.disable_leds ||
+  if (
+#if DXOLLER_COMPAT
+      (dxoller_mode && !dxoller_buttons_enabled()) ||
+#endif
+      current_config.disable_leds ||
       // Temporarily black out button LEDs to notify a setting change
       timer_is_active(&combo_lights_timer)) {
     for (auto &led : button_led_envelopes) led.reset();
@@ -505,11 +546,15 @@ void update_button_lighting(uint16_t led_state) {
 
   uint32_t now;
   ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { now = milliseconds; }
+  uint16_t fade=current_config.button_led_fade_ms_extended;uint8_t brightness=current_config.button_led_brightness;
+#if DXOLLER_COMPAT
+  if(dxoller_mode){fade=dxoller_effective_word(5,fade);brightness=dxoller_effective_word(6,brightness);}
+#endif
   for (uint8_t i = 0; i < BUTTONS; i++) {
     bool on = (led_state >> i) & 1;
     on ^= current_config.button_led_invert;
     button_led_pwm_set(i, button_led_envelopes[i].update(on, now,
-      current_config.button_led_fade_ms_extended, current_config.button_led_brightness));
+      fade, brightness));
   }
 }
 
@@ -558,5 +603,6 @@ void jump_to_bootloader() {
   PORTD = 0;
   PORTE = 0;
   PORTF = 0;
-  asm volatile("jmp 0xF000");
+  // JMP uses byte addresses in AVR assembler: 128 KiB minus 8 KiB.
+  asm volatile("jmp 0x1E000");
 }

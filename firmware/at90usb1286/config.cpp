@@ -1,4 +1,4 @@
-#define CONFIG_BASE_ADDR (uint8_t*)2
+#include "config_storage.h"
 #include "../src/turntable_sensitivity.h"
 #define CONFIG_VERSION_ADDR (CONFIG_BASE_ADDR + offsetof(config, version))
 #define CONFIG_REVERSE_TT_ADDR (CONFIG_BASE_ADDR + offsetof(config, reverse_tt))
@@ -38,7 +38,7 @@
 
 enum {
   MAGIC = 0xBEEF,
-  CURRENT_CONFIG_VERSION = 47,
+  CURRENT_CONFIG_VERSION = 48,
 
   DEADZONE_MAX = 50,
   DEADZONE_MIN = 0,
@@ -47,6 +47,11 @@ enum {
   RATIO_MIN = 1
 };
 
+#if DXOLLER_COMPAT
+static_assert(2 + sizeof(config) <= 512, "Normal config overlaps DX protocol records");
+static_assert(512 + 832 <= 1536, "DX protocol records overlap DX base config");
+static_assert(1538 + sizeof(config) <= E2END + 1u, "DX base config exceeds EEPROM");
+#endif
 config current_config;
 
 // Default key mappings
@@ -84,6 +89,7 @@ const SDVXKeyMapping DEFAULT_SDVX_KEYS = {
 
 bool validate_config(const config &self) {
   if (self.version != CURRENT_CONFIG_VERSION) return false;
+  if ((self.tt_delay_ms & 127) > 100 || ((self.tt_delay_ms & 128) && self.tt_sustain_ms > 244)) return false;
   if (self.button_led_fade_ms_extended > 1000) return false;
   if (self.button_led_brightness > 100 || self.button_led_invert > 1) return false;
   if (self.button_led_individual > 1 || self.tt_curve > TurntableCurve::Dynamic) return false;
@@ -145,9 +151,9 @@ void reset_config(config* self) {
 }
 
 void config_init(config* self) {
-  const auto magic = eeprom_read_word(nullptr);
+  const auto magic = eeprom_read_word((const uint16_t*)(CONFIG_BASE_ADDR - 2));
   if (magic != MAGIC) {
-    eeprom_write_word(nullptr, MAGIC);
+    eeprom_write_word((uint16_t*)(CONFIG_BASE_ADDR - 2), MAGIC);
     reset_config(self);
     return;
   }
@@ -359,6 +365,9 @@ void config_update(config* self) {
       self->sdvx_keys.padding[0] = milli; self->sdvx_keys.padding[1] = milli >> 8;
       self->version++;
     }
+    case 47:
+      if (self->tt_delay_ms > 100) self->tt_delay_ms = 100;
+      self->version++;
     default: break;
   }
   eeprom_update_block(self, CONFIG_BASE_ADDR, sizeof(config));
@@ -398,6 +407,7 @@ void config_save(const config &new_config) {
   if (normalized.version == 44) { normalized.tt_deadzone = 0; normalized.version = 45; }
   if (normalized.version == 45) { normalized.tt_ratio = beef_migrate_sensitivity(normalized.tt_ratio); normalized.version = 46; }
   if (normalized.version == 46) { uint16_t milli = beef_sensitivity_milli(normalized.tt_ratio); normalized.sdvx_keys.padding[0] = milli; normalized.sdvx_keys.padding[1] = milli >> 8; normalized.version = 47; }
+  if (normalized.version == 47) { if (normalized.tt_delay_ms > 100) normalized.tt_delay_ms = 100; normalized.version = 48; }
   if (!validate_config(normalized)) {
     return;
   }

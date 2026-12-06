@@ -15,7 +15,11 @@ extern "C" {
 #define CFG_TUD_ENDPOINT0_SIZE 64
 #define CFG_TUD_CDC 0
 #define CFG_TUD_MSC 0
+#if BEEF_DX_RP2354B
+#define CFG_TUD_HID 5
+#else
 #define CFG_TUD_HID 3
+#endif
 #define CFG_TUD_MIDI 0
 #define CFG_TUD_VENDOR 0
 

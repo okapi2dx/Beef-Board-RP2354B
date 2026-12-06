@@ -9,7 +9,8 @@ const packetSize = 1024;
 let lastConfigPacket: Uint8Array | undefined;
 let lastConfigDevice: HIDDevice | null = null;
 let writeQueue: Promise<void> = Promise.resolve();
-export function flushPendingConfigWrites(): Promise<void> { return writeQueue; }
+let latestWrite: Promise<void> = writeQueue;
+export function flushPendingConfigWrites(): Promise<void> { return latestWrite; }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -114,6 +115,7 @@ export class Config {
   controller_type = $state(ControllerType.Default);
   iidx_input_mode = $state(InputMode.Joystick);
   sdvx_input_mode = $state(InputMode.Joystick);
+  get holdMax() { return this.version >= (this.bar_led_count_at_tail ? 46 : 48) ? 500 : 255; }
   tt_sustain_ms = $state(0);
   iidx_keys = $state(new IIDXKeyMapping());
   sdvx_keys = $state(new SDVXKeyMapping());
@@ -270,7 +272,12 @@ export class Config {
     if (this.version >= 20) {
       this.digital_tt = Boolean(configData.getUint8(offset++));
     }
-    if (this.version >= 21) this.tt_delay_ms = configData.getUint8(offset++);
+    if (this.version >= 21) {
+      const raw = configData.getUint8(offset++);
+      // Extended reports store hold bit 8 in the spare delay bit.
+      if (this.holdMax === 500) this.tt_sustain_ms += (raw & 128) << 1;
+      this.tt_delay_ms = Math.min(100, this.holdMax === 500 ? raw & 127 : raw);
+    }
     if (this.version >= 23) {
       this.button_led_fade_ms = configData.getUint8(offset++);
       this.button_led_brightness = configData.getUint8(offset++);
@@ -395,7 +402,9 @@ export async function updateConfig(config: Config): Promise<void> {
 
     // Write tt_sustain_ms if version supports it
     if (config.version >= 12) {
-      configView.setUint8(34, config.tt_sustain_ms);
+      if (!Number.isInteger(config.tt_sustain_ms) || config.tt_sustain_ms < 0 || config.tt_sustain_ms > config.holdMax)
+        throw new Error('Invalid turntable hold time');
+      configView.setUint8(34, config.tt_sustain_ms & 255);
     }
 
     // Write key mappings if version supports it
@@ -479,9 +488,9 @@ export async function updateConfig(config: Config): Promise<void> {
       configView.setUint8(offset++, Number(config.digital_tt));
     }
     if (config.version >= 21) {
-      if (!Number.isInteger(config.tt_delay_ms) || config.tt_delay_ms < 0 || config.tt_delay_ms > 255)
-        throw new Error('Turntable delay must be 0–255 ms');
-      configView.setUint8(offset++, config.tt_delay_ms);
+      if (!Number.isInteger(config.tt_delay_ms) || config.tt_delay_ms < 0 || config.tt_delay_ms > 100)
+        throw new Error('Turntable delay must be 0–100 ms');
+      configView.setUint8(offset++, config.tt_delay_ms | ((config.tt_sustain_ms >> 8) << 7));
     }
 
     if (config.version >= 23) {
@@ -541,6 +550,7 @@ export async function updateConfig(config: Config): Promise<void> {
         lastConfigDevice = device;
       }
     });
+    latestWrite = pending;
     writeQueue = pending.catch(() => {});
     await pending;
   } catch (err) {

@@ -1,5 +1,6 @@
 #include "../Descriptors.h"
 #include "iidx_usb_desc.h"
+#include "../../dxoller_usb.h"
 
 namespace IIDX {
   constexpr USB_Descriptor_HIDReport_Datatype_t PROGMEM JoystickHIDReport[] = {
@@ -57,6 +58,11 @@ namespace IIDX {
       HID_RI_REPORT_SIZE(8, 0x08 * 3),
       HID_RI_REPORT_COUNT(8, LIGHT_BAR_LEDS),
       HID_RI_OUTPUT(8, HID_IOF_DATA | HID_IOF_VARIABLE | HID_IOF_ABSOLUTE),
+#if DXOLLER_COMPAT
+      // Unnumbered feature on MI04; does not alter MI03 DX packets or lights OUT.
+      HID_RI_USAGE(8, 3), HID_RI_REPORT_SIZE(8, 8), HID_RI_REPORT_COUNT(8, 16),
+      HID_RI_FEATURE(8, HID_IOF_DATA | HID_IOF_VARIABLE | HID_IOF_ABSOLUTE),
+#endif
     HID_RI_END_COLLECTION(0)
   };
 
@@ -124,6 +130,14 @@ namespace IIDX {
         break;
     }
     ::ConfigurationDescriptor = &ConfigurationDescriptor;
+#if DXOLLER_COMPAT
+    if (dxoller_mode) {
+      static constexpr auto PROGMEM dx_config = generate_configuration_descriptor(
+        sizeof(JoystickHIDReport), sizeof(LightsHIDReport), sizeof(DxollerHIDReport), sizeof(DxollerMouseHIDReport));
+      ::DeviceDescriptor = &PremiumDeviceDescriptor;
+      ::ConfigurationDescriptor = &dx_config;
+    }
+#endif
     ::LedStringCount = LedStringCount;
     LedStrings = led_names;
   }

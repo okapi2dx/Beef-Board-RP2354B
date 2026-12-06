@@ -12,7 +12,7 @@ Configurator は [HWXLR8/beef-board](https://github.com/HWXLR8/beef-board) を�
 
 RP2354B・AT90USB1286に対応するWindowsアプリです。入力、LED、キー割り当てを設定し、モニターと波形で動作を確認できます。
 
-[V1.00リリース](https://github.com/okapi2dx/Beef-Board-RP2354B/releases/tag/V1.00)から最新のアプリと基板用ファームを取得し、USB接続後に **「接続」** を押してください。設定は基板へ自動反映され、各項目の **「?」** で説明を確認できます。
+[最新版のリリース](https://github.com/okapi2dx/Beef-Board-RP2354B/releases/latest)から最新のアプリと基板用ファームを取得し、USB接続後に **「接続」** を押してください。設定は基板へ自動反映され、各項目の **「?」** で説明を確認できます。
 
 以下は現在のアプリを日本語・ダークモードで表示した例です。画像内の入力・数値は説明用のサンプルです。
 

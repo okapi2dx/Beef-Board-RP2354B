@@ -17,18 +17,18 @@ int main(void){
  assert(beef_config_valid(c)); assert(c[30]==6); assert(((unsigned)c[71]+256u*c[72])==1000);
  assert(c[79]==3);
  c[0]=43;c[30]=10;c[3]=5;assert(beef_config_store_write(c));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[30]==6 && beef_config_store_data()[3]==5);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[30]==6 && beef_config_store_data()[3]==5);
  memcpy(c,beef_config_store_data(),sizeof(c));
  for(unsigned gain=0;gain<=2000;gain++) { memcpy(c,beef_config_store_data(),sizeof(c));c[0]=45;c[71]=gain;c[72]=gain>>8;assert(beef_config_valid(c)); }
  c[71]=2001&255;c[72]=2001>>8;assert(!beef_config_store_stage(c));memcpy(c,beef_config_store_data(),sizeof(c));
  // Encoder thresholds are stored exactly; legacy angles reset only byte 3.
  for(unsigned count=0;count<=50;count++){
   c[3]=count;c[0]=44;assert(beef_config_store_write(c));beef_config_store_init();
-  assert(beef_config_store_data()[0]==45 && beef_config_store_data()[3]==count);
+  assert(beef_config_store_data()[0]==46 && beef_config_store_data()[3]==count);
  }
  c[0]=42;c[3]=10;c[6]=77;c[30]=5;
  assert(beef_config_store_write(c));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[3]==0);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[3]==0);
  assert(beef_config_store_data()[6]==77 && beef_config_store_data()[30]==3);
  memcpy(c,beef_config_store_data(),sizeof(c));
  c[3]=51;assert(!beef_config_store_stage(c));c[3]=0;
@@ -45,18 +45,18 @@ int main(void){
  // v36 millisecond settings migrate to v43 tenths without changing duration.
  memcpy(c,beef_config_store_data(),sizeof(c));c[0]=36;c[48]=3;c[64]=7;
  assert(beef_config_store_write(c));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[48]==30 && beef_config_store_data()[64]==70);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[48]==30 && beef_config_store_data()[64]==70);
  memcpy(c,beef_config_store_data(),sizeof(c));c[0]=37;c[48]=17;c[64]=1;
  assert(beef_config_store_write(c));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[48]==17 && beef_config_store_data()[64]==1);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[48]==17 && beef_config_store_data()[64]==1);
  memcpy(c,beef_config_store_data(),sizeof(c));c[0]=38;
  assert(beef_config_store_write(c));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[48]==17 && beef_config_store_data()[64]==1);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[48]==17 && beef_config_store_data()[64]==1);
  memcpy(c,beef_config_store_data(),sizeof(c));c[0]=39;
  assert(beef_config_store_write(c));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[48]==17 && beef_config_store_data()[64]==1);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[48]==17 && beef_config_store_data()[64]==1);
  memcpy(c,beef_config_store_data(),sizeof(c));c[0]=40;
- assert(beef_config_store_write(c));beef_config_store_init();assert(beef_config_store_data()[0]==45);
+ assert(beef_config_store_write(c));beef_config_store_init();assert(beef_config_store_data()[0]==46);
  memcpy(c,beef_config_store_data(),sizeof(c));c[48]=1;c[64]=159;
  assert(beef_config_store_write(c));beef_config_store_init();
  assert(beef_config_store_data()[48]==1 && beef_config_store_data()[64]==159);
@@ -85,7 +85,7 @@ int main(void){
  rec.data[0]=41;rec.data[61]=0;rec.data[6]=88;
  rec.checksum=checksum_config(rec.sequence,rec.data);
  memcpy(fake_flash+12288,&rec,sizeof(rec));beef_config_store_init();
- assert(beef_config_store_data()[0]==45 && beef_config_store_data()[61]==16);
+ assert(beef_config_store_data()[0]==46 && beef_config_store_data()[61]==16);
  assert(beef_config_store_data()[6]==88 && beef_config_store_legacy_phoenixwan_enabled());
  assert(slot_ptr(newest_slot)->format==3);
  // Adjustable LED counts persist, including disabled outputs and 255 pixels.

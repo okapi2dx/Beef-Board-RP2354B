@@ -106,13 +106,28 @@ try {
       assert.equal(sent[124], 2);
     }
     if (version >= 21) {
-      for (let delay = 0; delay <= 255; delay++) {
+      for (let delay = 0; delay <= 100; delay++) {
         config.tt_delay_ms = delay;
         await updateConfig(config);
         assert.equal(sent[86], delay);
         assert.equal(new Config(new DataView(sent.buffer)).tt_delay_ms, delay);
       }
-      for (const delay of [-1, 256, 1.5, NaN]) {
+      if (version === 24) {
+        for (const length of [138,139]) {
+          const bytes = new Uint8Array(length);
+          bytes.set(sent.slice(0,length));
+          bytes[0] = length === 139 ? 46 : 48;
+          const extended = new Config(new DataView(bytes.buffer));
+          for (const hold of [0,255,256,499,500]) {
+            extended.tt_sustain_ms = hold;
+            await updateConfig(extended);
+            const read = new Config(new DataView(sent.buffer));
+            assert.equal(read.tt_sustain_ms, hold);
+            assert.equal(read.tt_delay_ms, 100);
+          }
+        }
+      }
+      for (const delay of [-1, 101, 256, 1.5, NaN]) {
         config.tt_delay_ms = delay;
         await assert.rejects(() => updateConfig(config));
       }

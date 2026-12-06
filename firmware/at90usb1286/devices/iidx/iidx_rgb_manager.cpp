@@ -1,4 +1,6 @@
 #include "../../smooth_rainbow.h"
+#include "../../dxoller_usb.h"
+#include "../../dxoller_settings.h"
 #include "../../../src/color_change.h"
 #include "../../diagnostics.h"
 #include <util/atomic.h>
@@ -32,7 +34,11 @@ namespace IIDX {
         const uint16_t time = beef_breathing_update(&breathing_state, now,
                                                    current_config.rainbow_spin_speed);
         const uint16_t theta = time / 8u;
-        return set_hsv({ hsv.h, hsv.s, quadwave8(theta > 255u ? 255u : theta) });
+        uint8_t value=quadwave8(theta > 255u ? 255u : theta);
+#if DXOLLER_COMPAT
+        if(dxoller_mode)value=(uint16_t(value)*hsv.v+127u)/255u;
+#endif
+        return set_hsv({ hsv.h, hsv.s, value });
       }
 
       bool set_leds_off() {
@@ -183,6 +189,9 @@ namespace IIDX {
                   const rgb_light &lights) {
         if (!RgbHelper::num_tt_leds) return false;
         auto update = force_update;
+#if DXOLLER_COMPAT
+        if(dxoller_mode && dxoller_rgb_changed())update=true;
+#endif
 
         // Ignore turntable effect if notifying a setting change
         if (timer_is_active(&RgbHelper::combo_timer)) {
@@ -190,6 +199,21 @@ namespace IIDX {
           return update;
         }
 
+#if DXOLLER_COMPAT
+        if(dxoller_mode) {
+          if(!dxoller_ring_enabled()){update|=set_leds_off();force_update=false;return update;}
+          uint8_t options[4];dxoller_hid_options(options);
+          if(options[3] && !joystick_out_state.on_standby()){update|=RgbHelper::set_rgb(tt_leds,RgbHelper::num_tt_leds,lights);force_update=false;return update;}
+          uint8_t first[3];uint32_t frame_now;
+          ATOMIC_BLOCK(ATOMIC_RESTORESTATE){frame_now=milliseconds;}
+          if(dxoller_rgb_render(0,RgbHelper::num_tt_leds,frame_now,tt_report,first)) {
+            for(uint8_t i=0;i<RgbHelper::num_tt_leds;++i){uint8_t color[3];
+              dxoller_rgb_render(i,RgbHelper::num_tt_leds,frame_now,0,color);
+              CRGB next(color[0],color[1],color[2]);update|=tt_leds[i]!=next;tt_leds[i]=next;}
+            force_update=false;return update;
+          }
+        }
+#endif
         switch(current_config.tt_effect) {
           case TurntableMode::Static:
             update |= set_hsv(current_config.tt_static_hsv);
@@ -321,7 +345,17 @@ namespace IIDX {
       bool update(const rgb_light &lights) {
         if (!RgbHelper::num_bar_leds) return false;
         auto update = force_update;
+#if DXOLLER_COMPAT
+        if(dxoller_mode && dxoller_rgb_changed())update=true;
+#endif
 
+#if DXOLLER_COMPAT
+        if(dxoller_mode){uint32_t frame_now;ATOMIC_BLOCK(ATOMIC_RESTORESTATE){frame_now=milliseconds;}
+          for(uint8_t i=0;i<RgbHelper::num_bar_leds;++i){uint8_t rgb[3];dxoller_bar_render(i,RgbHelper::num_bar_leds,frame_now,button_state,rgb);
+            CRGB next(rgb[0],rgb[1],rgb[2]);update|=bar_leds[i]!=next;bar_leds[i]=next;}
+          force_update=false;return update;
+        }
+#endif
         if (current_config.link_bar_effect) {
           update |= sync_turntable();
           force_update = false;

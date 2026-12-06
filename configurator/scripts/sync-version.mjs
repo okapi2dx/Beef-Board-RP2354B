@@ -4,14 +4,14 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const versionPath = path.join(root, 'VERSION');
-const version = fs.readFileSync(versionPath, 'utf8').trim();
-const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
-if (!match) throw new Error('VERSION must use major.minor.patch format');
+const display = fs.readFileSync(versionPath, 'utf8').trim();
+const match = /^V(\d+)\.(\d{2})$/.exec(display);
+if (!match) throw new Error('VERSION must use the V1.01 release format');
 
-const [, major, minor, patch] = match;
-const display = Number(patch) === 0
-  ? `V${major}.${minor.padStart(2, '0')}`
-  : `V${major}.${minor.padStart(2, '0')}.${Number(patch)}`;
+// npm and Electron require SemVer. V1.01 is represented as 1.0.1 internally,
+// so V1.10 can later become 1.0.10 without overlapping 1.1.0.
+const [, major, revision] = match;
+const version = `${Number(major)}.0.${Number(revision)}`;
 const configuratorPackagePath = path.join(root, 'beef-config', 'package.json');
 const configuratorPackageJson = JSON.parse(fs.readFileSync(configuratorPackagePath, 'utf8'));
 configuratorPackageJson.version = version;
@@ -26,7 +26,7 @@ const configuratorPackageLockText = JSON.stringify(configuratorPackageLockJson, 
 const packagePath = path.join(root, 'desktop', 'package.json');
 const packageJson = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
 packageJson.version = version;
-packageJson.build.portable.artifactName = `Beef Board Configurator ${display}.exe`;
+packageJson.build.portable.artifactName = `Beef-Board-Configurator-${display}.exe`;
 const packageText = JSON.stringify(packageJson, null, 2) + '\n';
 
 const packageLockPath = path.join(root, 'desktop', 'package-lock.json');

@@ -194,6 +194,26 @@ const USB_Descriptor_HIDReport_Datatype_t PROGMEM MouseHIDReport[] {
   HID_RI_END_COLLECTION(0)
 };
 
+const USB_Descriptor_HIDReport_Datatype_t PROGMEM DxollerMouseHIDReport[] {
+  HID_RI_USAGE_PAGE(8, 0x01),
+  HID_RI_USAGE(8, 0x02),
+  HID_RI_COLLECTION(8, 0x01),
+    HID_RI_USAGE(8, 0x01),
+    HID_RI_COLLECTION(8, 0x02),
+      HID_RI_USAGE(8, 0x30),
+      HID_RI_USAGE(8, 0x31),
+      HID_RI_USAGE(8, 0x38),
+      HID_RI_LOGICAL_MINIMUM(8, -127),
+      HID_RI_LOGICAL_MAXIMUM(8, 127),
+      HID_RI_PHYSICAL_MINIMUM(8, -1),
+      HID_RI_PHYSICAL_MAXIMUM(8, 1),
+      HID_RI_REPORT_COUNT(8, 0x03),
+      HID_RI_REPORT_SIZE(8, 0x08),
+      HID_RI_INPUT(8, HID_IOF_DATA | HID_IOF_VARIABLE | HID_IOF_RELATIVE),
+    HID_RI_END_COLLECTION(0),
+  HID_RI_END_COLLECTION(0)
+};
+
 const USB_Descriptor_HIDReport_Datatype_t PROGMEM ConfigHIDReport[] {
   HID_RI_USAGE_PAGE(16, 0xFFEB),
   HID_RI_USAGE(8, 0x01),
@@ -291,7 +311,9 @@ constexpr USB_Descriptor_Device_t generate_device_descriptor(uint16_t vid, uint1
 // host during the enumeration process when selecting a configuration
 // so that the host may correctly communicate with the USB device.
 constexpr USB_Descriptor_Configuration_t generate_configuration_descriptor(const uint16_t joystick_hid_report_size,
-                                                                           const uint16_t lights_hid_report_size) {
+                                                                           const uint16_t lights_hid_report_size,
+                                                                           const uint16_t config_report_size = sizeof(ConfigHIDReport),
+                                                                           const uint16_t mouse_report_size = sizeof(MouseHIDReport)) {
   return USB_Descriptor_Configuration_t{
     .Config = {
       .Header = {.Size = sizeof(USB_Descriptor_Configuration_Header_t), .Type = DTYPE_Configuration},
@@ -375,7 +397,7 @@ constexpr USB_Descriptor_Configuration_t generate_configuration_descriptor(const
       .CountryCode = 0x00,
       .TotalReportDescriptors = 1,
       .HIDReportType = HID_DTYPE_Report,
-      .HIDReportLength = sizeof(MouseHIDReport)
+      .HIDReportLength = mouse_report_size
     },
     .HID_MouseReportINEndpoint = {
       .Header = {.Size = sizeof(USB_Descriptor_Endpoint_t), .Type = DTYPE_Endpoint},
@@ -400,7 +422,7 @@ constexpr USB_Descriptor_Configuration_t generate_configuration_descriptor(const
       .CountryCode = 0x00,
       .TotalReportDescriptors = 1,
       .HIDReportType = HID_DTYPE_Report,
-      .HIDReportLength = sizeof(ConfigHIDReport)
+      .HIDReportLength = config_report_size
     },
     .HID_ConfigReportINEndpoint = {
       .Header = {.Size = sizeof(USB_Descriptor_Endpoint_t), .Type = DTYPE_Endpoint},

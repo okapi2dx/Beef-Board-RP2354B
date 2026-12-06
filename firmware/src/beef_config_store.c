@@ -63,7 +63,7 @@ static uint32_t checksum_record(config_record_t const *rec) {
 static void set_defaults(uint8_t *c) {
   memset(c, 0, BEEF_CONFIG_SIZE);
 
-  c[0] = 45;
+  c[0] = 46;
   c[1] = 0;
   c[2] = 0;
   c[3] = 0;
@@ -245,6 +245,7 @@ void beef_config_store_init(void) {
       migrate = true;
     }
     if (current_config[0] == 44) { uint16_t milli = beef_sensitivity_milli(current_config[30]); current_config[71] = milli; current_config[72] = milli >> 8; current_config[0] = 45; migrate = true; }
+    if (current_config[0] == 45) { if (current_config[86] > 100) current_config[86] = 100; current_config[0] = 46; migrate = true; }
   } else {
     set_defaults(current_config);
     next_sequence = 1u;
@@ -337,7 +338,8 @@ bool beef_config_store_stage(uint8_t const data[BEEF_CONFIG_SIZE]) {
   if (migrated[0] == 43) { migrated[30] = beef_migrate_sensitivity(migrated[30]); migrated[0] = 44; }
   if (migrated[0] == 44) { uint16_t milli = beef_sensitivity_milli(migrated[30]); migrated[71] = milli; migrated[72] = milli >> 8; migrated[0] = 45; }
   data = migrated;
-  if (data[0] != 45 || !beef_config_valid(data)) return false;
+  if (migrated[0] == 45) { if (migrated[86] > 100) migrated[86] = 100; migrated[0] = 46; }
+  if (data[0] != 46 || !beef_config_valid(data)) return false;
   if (memcmp(current_config, data, BEEF_CONFIG_SIZE) == 0) return false;
 
   memcpy(current_config, data, BEEF_CONFIG_SIZE);

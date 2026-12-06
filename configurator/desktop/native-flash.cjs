@@ -3,6 +3,9 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 
+// The AT90USB1286 USB bootloader starts at byte address 0x1E000.
+const APPLICATION_FLASH_END = 0x1e000;
+
 function validateHex(text) {
   let base = 0, count = 0, eof = false;
   const used = new Set();
@@ -16,7 +19,7 @@ function validateHex(text) {
     if (type === 0) {
       for (let i = 0; i < n; i++) {
         const at = base + address + i;
-        if (at >= 0x20000 || used.has(at)) throw new Error('アドレスがAT90USB1286の範囲外、または重複しています。');
+        if (at >= APPLICATION_FLASH_END || used.has(at)) throw new Error('HEXのアドレスがアプリ領域外、または重複しています。');
         used.add(at); count++;
       }
     } else if (type === 1 && n === 0 && address === 0) eof = true;

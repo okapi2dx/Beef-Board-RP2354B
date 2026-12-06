@@ -25,7 +25,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 try {
   let source = await readFile(new URL('./src/lib/types/state.svelte.ts', import.meta.url), 'utf8');
   source = source.replace(/import \{ DfuDevice \}[^\n]+/, 'const DfuDevice = {};')
-    .replace(/import \{ detectDevice[^\n]+/, 'const { detectDevice, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } = globalThis.__connectionTest;');
+    .replace(/import \{[^\n]+from ['"]\$lib\/types\/hid['"];/, 'const at90ReconnectIdentities = []; const { detectDevice, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } = globalThis.__connectionTest;');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
   await writeFile(temporary, compileModule(js, { filename: 'state.svelte.js', generate: 'client' }).js.code);
   const { appState, connectDevice, onDisconnect } = await import(temporary.href);

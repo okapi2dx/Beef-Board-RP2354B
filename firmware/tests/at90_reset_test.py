@@ -1,6 +1,6 @@
 from pathlib import Path
 import subprocess, tempfile, re
-root=Path("firmware")
+root=Path(__file__).resolve().parents[1]
 config_source=(root/"at90usb1286/config.cpp").read_text(encoding="utf-8")
 begin=config_source.index("void reset_config(config* self)")
 end=config_source.index("\nvoid config_init",begin)

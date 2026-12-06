@@ -253,7 +253,7 @@ import { BoardCapability, BoardType, defaultUsbIdentity, isRp2354bBoard } from '
 						<p>{tr('値を大きくすると入力が途切れにくくなります。', 'Higher values make the input less likely to drop out.')}</p>
 						<p>{tr('0msでは保持しません。', 'Set 0 ms for no hold time.')}</p>
 					</ToolTipLabel>
-					<SliderInput bind:value={config.tt_sustain_ms} min={0} max={255} id="tt-sustain-ms" />
+					<SliderInput bind:value={config.tt_sustain_ms} min={0} max={config.holdMax} id="tt-sustain-ms" />
 				</div>
 			{/if}
 
@@ -264,7 +264,7 @@ import { BoardCapability, BoardType, defaultUsbIdentity, isRp2354bBoard } from '
 						<p>{tr('値を大きくすると入力が遅れて反映されます。', 'Higher values make the input take longer to appear.')}</p>
 						<p>{tr('0msで遅延なしになります。', 'Set 0 ms for no delay.')}</p>
 					</ToolTipLabel>
-					<SliderInput bind:value={config.tt_delay_ms} min={0} max={255} id="tt-delay-ms" />
+					<SliderInput bind:value={config.tt_delay_ms} min={0} max={100} id="tt-delay-ms" />
 					
 				</div>
 			{/if}

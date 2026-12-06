@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory(prefix="beef-tests-") as directory:
     protocol_source = re.sub(r'^#include "(?:pico/[^\"]+|hardware/[^\"]+|tusb.h)"\s*$', '', protocol_source, flags=re.M)
     (temp / "protocol_under_test.c").write_text(protocol_source, encoding="utf-8")
     for name, sources in [
+        ("dxoller_protocol", [tests / "dxoller_protocol_test.c", src / "dxoller/protocol.c", src / "dxoller/vendor/aes.c"]),
         ("color_change", [tests / "color_change_test.c"]),
         ("button_debounce", [tests / "button_debounce_test.c"]),
         ("button_chatter", [tests / "button_chatter_test.c"]),
@@ -52,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix="beef-tests-") as directory:
         subprocess.run([str(executable)], check=True)
 
     at90_source = (root / "at90usb1286/devices/iidx/iidx_usb.cpp").read_text(encoding="utf-8")
-    update_begin = at90_source.index("  void UsbHandler::update(const config &config)")
+    update_begin = at90_source.index("  void UsbHandler::update(const config &original_config)")
     update_end = at90_source.index("  void UsbHandler::config_update", update_begin)
     update_source = at90_source[update_begin:update_end].replace("void UsbHandler::update", "static void firmware_update", 1)
     (temp / "at90_update_under_test.h").write_text(update_source, encoding="utf-8")
@@ -79,6 +80,10 @@ with tempfile.TemporaryDirectory(prefix="beef-tests-") as directory:
     parity = temp / ("turntable_parity.exe" if os.name == "nt" else "turntable_parity")
     subprocess.run([cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror", str(tests / "turntable_parity_test.cpp"), str(runtime_object), "-o", str(parity)], check=True)
     subprocess.run([str(parity)], check=True)
+    extreme = temp / ("turntable_extreme.exe" if os.name == "nt" else "turntable_extreme")
+    subprocess.run([cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror",
+                    str(tests / "turntable_extreme_test.cpp"), str(runtime_object), "-o", str(extreme)], check=True)
+    subprocess.run([str(extreme)], check=True)
     smooth = temp / ("turntable_smooth.exe" if os.name == "nt" else "turntable_smooth")
     subprocess.run([cpp_compiler, "-std=c++11", "-Wall", "-Wextra", "-Werror", str(tests / "turntable_smooth_test.cpp"), str(runtime_object), "-o", str(smooth)], check=True)
     subprocess.run([str(smooth)], check=True)

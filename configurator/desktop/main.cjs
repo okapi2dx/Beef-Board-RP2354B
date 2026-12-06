@@ -6,7 +6,7 @@ const { pathToFileURL } = require('node:url');
 const { ORIGIN, trusted, allowedDevice } = require('./policy.cjs');
 const { waitForHidDevice } = require('./hid-chooser.cjs');
 const { createFlasher } = require('./native-flash.cjs');
-const { checkForUpdate, checkForFirmwareUpdate } = require('./update-check.cjs');
+const { checkForUpdate, checkForFirmwareUpdate, formatReleaseVersion } = require('./update-check.cjs');
 
 const startupLogPath = path.join(os.tmpdir(), 'Beef Board Configurator-startup.log');
 let startupLogEnabled = false;
@@ -93,6 +93,8 @@ async function loadUiWithRetry(targetUrl, attempts = 3) {
 
 async function start() {
   startupLog('start entered');
+  const noPhysicalUsb = process.env.BEEF_TEST_NO_USB === '1';
+  let usbModeGrantPending = false;
   const flasher = createFlasher(app.isPackaged ? path.join(process.resourcesPath, 'avrdude') : path.join(__dirname, '../beef-tool/avrdude'));
   const authorize = event => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || !trusted(event.senderFrame.url)) throw new Error('Unauthorized');
@@ -121,9 +123,23 @@ async function start() {
     const code = `navigator.hid.requestDevice({filters:[{vendorId:${identity.vendorId},productId:${identity.productId},usagePage:65515,usage:1}]}).then(devices=>devices.length)`;
     return window.webContents.executeJavaScript(code, true);
   });
+  ipcMain.handle('beef:authorize-usb-mode', async event => {
+    authorize(event);
+    if (usbModeGrantPending) return 0;
+    usbModeGrantPending = true;
+    try {
+      // Fixed identity/usage allowlist. MI04 is independent of settings MI03.
+      return await window.webContents.executeJavaScript(`navigator.hid.requestDevice({filters:[
+        {vendorId:65261,productId:0,usagePage:65515,usage:2},
+        {vendorId:65261,productId:3,usagePage:65515,usage:2},
+        {vendorId:7375,productId:4120,usagePage:65515,usage:2},
+        {vendorId:7375,productId:32840,usagePage:65515,usage:2}
+      ]}).then(devices=>devices.length)`, true);
+    } finally { usbModeGrantPending = false; }
+  });
   ipcMain.handle('beef:get-version', async event => {
     authorize(event);
-    return app.getVersion();
+    return formatReleaseVersion(app.getVersion());
   });
   ipcMain.handle('beef:window-visible', event => {
     authorize(event);
@@ -132,7 +148,7 @@ async function start() {
   ipcMain.handle('beef:check-update', async event => {
     authorize(event);
     try {
-      return await checkForUpdate((url, options) => net.fetch(url, options), app.getVersion());
+      return await checkForUpdate((url, options) => net.fetch(url, options), formatReleaseVersion(app.getVersion()));
     } catch (error) {
       console.warn('Update check failed:', error);
       return null;
@@ -170,10 +186,11 @@ async function start() {
     contents === window?.webContents && trusted(origin) && ['hid', 'usb'].includes(permission));
   ses.setPermissionRequestHandler((contents, permission, callback) =>
     callback(contents === window?.webContents && trusted(contents.getURL()) && ['hid', 'usb'].includes(permission)));
-  ses.setDevicePermissionHandler(details => trusted(details.origin) && allowedDevice(details.deviceType, details.device));
+  ses.setDevicePermissionHandler(details => !noPhysicalUsb && trusted(details.origin) && allowedDevice(details.deviceType, details.device));
   for (const type of ['hid', 'usb']) {
     ses.on(`select-${type}-device`, async (event, details, callback) => {
       event.preventDefault();
+      if (noPhysicalUsb) return callback('');
       if (!trusted(details.frame?.url)) return callback('');
       const devices = details.deviceList.filter(device => allowedDevice(type, device));
       if (!devices.length && type === 'usb') {
@@ -184,12 +201,14 @@ async function start() {
       }
       // The new VID/PID may appear after requestDevice starts. Keep this HID
       // chooser alive briefly so Electron can deliver hid-device-added.
+      if (!devices.length && type === 'hid' && usbModeGrantPending) return callback('');
       if (!devices.length && type === 'hid') {
         waitForHidDevice(ses, callback, device => allowedDevice('hid', device));
         return;
       }
       if (!devices.length) return callback('');
       if (devices.length === 1) return callback(devices[0].deviceId);
+      if (type === 'hid' && usbModeGrantPending) return callback('');
       try {
         const result = await dialog.showMessageBox(window, { title: '接続する機器', message: 'BEEF BOARDを選択してください。',
           buttons: [...devices.map((d, i) => `${i + 1}: ${d.name || d.productName || 'AT90USB1286 DFU'} ${d.serialNumber || ''}`), 'キャンセル'],

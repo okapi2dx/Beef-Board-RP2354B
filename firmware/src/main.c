@@ -20,6 +20,10 @@
 #include "beef_protocol.h"
 #include "button_debounce.h"
 #include "button_chatter.h"
+#if BEEF_DX_RP2354B
+#include "rp_dxoller/rp_dxoller.h"
+#define beef_config_store_data() rp_dx_config()
+#endif
 
 #define CFG_DISABLE_LEDS              5u
 #define CFG_IIDX_INPUT_MODE          32u
@@ -189,6 +193,12 @@ static void update_rgb_leds(uint32_t now) {
   rgb_last_frame = now;
   bool host_active = host_lighting_seen && (uint32_t)(now-host_lighting_ms)<1000;
   beef_lighting_render(&lighting,cfg,host_active,host_tt_rgb,host_center_rgb,ring_pixels,bar_pixels);
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled()){
+    rp_dx_rgb(now,cfg[CFG_TT_LEDS],cfg[CFG_BAR_LEDS],ring_pixels,bar_pixels);
+    if(host_active && (rp_dx_host_flags()&2))for(unsigned i=0;i<cfg[CFG_TT_LEDS];++i)ring_pixels[i]=(beef_rgb_t){(uint16_t)host_tt_rgb[0]*rp_dx_ring_level()/100u,(uint16_t)host_tt_rgb[1]*rp_dx_ring_level()/100u,(uint16_t)host_tt_rgb[2]*rp_dx_ring_level()/100u};
+  }
+#endif
   // Send black pixels to the old tail when counts shrink.
   uint n=cfg[CFG_TT_LEDS]>previous_tt_count?cfg[CFG_TT_LEDS]:previous_tt_count;
   uint m=cfg[CFG_BAR_LEDS]>previous_bar_count?cfg[CFG_BAR_LEDS]:previous_bar_count;
@@ -328,6 +338,14 @@ static void process_turntable(uint32_t now) {
     uart_tt_interval_ms = interval > 65535u ? 65535u : (uint16_t)interval;
     uart_tt_previous_raw_ms = now;
   }
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled()){
+    rp_dx_scan(delta,now,stable_buttons,encoder_transitions,&turntable.output.position,&turntable.output.direction);
+    turntable.raw=turntable.filtered=turntable.output.position;
+    if(cfg[CFG_DIGITAL_TT]){if(turntable.output.direction<0)pending_tt_buttons=1u<<11;if(turntable.output.direction>0)pending_tt_buttons=1u<<12;}else pending_tt_buttons=0;
+    return;
+  }
+#endif
   beef_turntable_update(&turntable,cfg,delta,now);
   if(cfg[CFG_DIGITAL_TT]) {
     if(turntable.output.direction<0)pending_tt_buttons=1u<<11;
@@ -353,6 +371,9 @@ static void update_button_leds(uint32_t now) {
   uint16_t global_fade = read_le16(&cfg[CFG_BUTTON_LED_FADE_EXT_LO]);
   bool host_active = host_lighting_seen &&
       (uint32_t)(now - host_lighting_ms) < 1000u;
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled() && !(rp_dx_host_flags()&1))host_active=false;
+#endif
   uint16_t led_source = host_active ? host_led_buttons : stable_buttons;
 
   for (uint32_t i = 0; i < BUTTON_COUNT; ++i) {
@@ -439,6 +460,9 @@ static void update_diagnostics(void) {
 
 static bool send_controller_report(void) {
   if (!tud_mounted()) return false;
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled())return rp_dx_reports(stable_buttons,to_ms_since_boot(get_absolute_time()));
+#endif
 
   uint8_t const *cfg = beef_config_store_data();
   uint8_t mode = cfg[CFG_IIDX_INPUT_MODE];
@@ -505,6 +529,10 @@ static bool send_controller_report(void) {
 uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id,
                                hid_report_type_t report_type,
                                uint8_t *buffer, uint16_t reqlen) {
+#if BEEF_DX_RP2354B
+  uint16_t n=rp_dx_get(instance,report_id,report_type,buffer,reqlen);
+  if(n || rp_dx_enabled())return n;
+#endif
   if (instance != BEEF_HID_INSTANCE_CONFIG ||
       report_type != HID_REPORT_TYPE_FEATURE) {
     return 0;
@@ -515,6 +543,9 @@ uint16_t tud_hid_get_report_cb(uint8_t instance, uint8_t report_id,
 void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
                            hid_report_type_t report_type,
                            uint8_t const *buffer, uint16_t bufsize) {
+#if BEEF_DX_RP2354B
+  if(rp_dx_set(instance,report_id,report_type,buffer,bufsize))return;
+#endif
   if (instance == BEEF_HID_INSTANCE_GAMEPAD &&
       report_type == HID_REPORT_TYPE_OUTPUT &&
       bufsize >= 8u) {
@@ -536,6 +567,9 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
 int main(void) {
   controller_hardware_init();
   beef_protocol_init();
+#if BEEF_DX_RP2354B
+  rp_dx_init(sample_raw_buttons());
+#endif
 
   uint32_t const setup_irq = save_and_disable_interrupts();
   stable_buttons = sample_raw_buttons();
@@ -578,6 +612,10 @@ int main(void) {
       logical_buttons = controller_buttons();
       (void)send_controller_report();
     }
+#if BEEF_DX_RP2354B
+    rp_dx_task(to_ms_since_boot(get_absolute_time()));
+    if(!rp_dx_enabled())
+#endif
     beef_protocol_task();
 
     uint32_t now = to_ms_since_boot(get_absolute_time());
@@ -589,6 +627,9 @@ int main(void) {
         now - lighting.last_motion : UINT32_MAX;
     phoenixwan_uart_task(now, beef_config_store_data(), uart_direction,
                          uart_motion_age, uart_tt_interval_ms,
+#if BEEF_DX_RP2354B
+                         !rp_dx_enabled() &&
+#endif
                          beef_config_store_legacy_phoenixwan_enabled());
     if (now != last_scan_ms) {
       last_scan_ms = now;

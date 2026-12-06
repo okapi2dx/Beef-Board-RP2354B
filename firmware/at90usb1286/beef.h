@@ -34,6 +34,7 @@ void clear_all_lights();
 bool is_only_pressed(uint16_t button_bits, uint16_t ignore = 0);
 bool is_pressed(uint16_t button_bits, uint16_t ignore = 0);
 void jump_to_bootloader();
+void reboot();
 
 // button macros to map to bit positions within button_state
 enum {

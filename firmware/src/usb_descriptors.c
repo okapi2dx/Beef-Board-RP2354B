@@ -4,6 +4,9 @@
 #include "tusb.h"
 #include "beef_config_store.h"
 #include "beef_protocol.h"
+#if BEEF_DX_RP2354B
+#include "rp_dxoller/rp_dxoller.h"
+#endif
 
 #define USB_VID_DEFAULT 0xFEED
 #define USB_PID_RP2354B 0x0003
@@ -42,6 +45,9 @@ static uint8_t controller_type(void) {
 }
 
 uint8_t const *tud_descriptor_device_cb(void) {
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled()){desc_device.idVendor=USB_VID_KONAMI;desc_device.idProduct=USB_PID_PREMIUM;return (uint8_t const*)&desc_device;}
+#endif
   switch (controller_type()) {
     case CONTROLLER_IIDX_ENTRY:
       desc_device.idVendor = USB_VID_KONAMI;
@@ -162,7 +168,17 @@ static uint8_t const desc_config_report[] = {
   0xC0
 };
 
+#if BEEF_DX_RP2354B
+static const uint8_t desc_dx_report[]={0x06,0x00,0xff,0x09,1,0xa1,1,0x15,0,0x26,0xff,0,0x75,8,0x95,64,0x09,1,0x81,2,0x09,2,0x91,2,0xc0};
+static const uint8_t desc_mode_report[]={0x06,0xeb,0xff,0x09,2,0xa1,1,0x15,0,0x26,0xff,0,0x75,8,0x95,16,0x09,3,0xb1,2,0xc0};
+static const uint8_t desc_mouse_report[]={0x05,1,0x09,2,0xa1,1,0x09,1,0xa1,0,0x09,0x30,0x09,0x31,0x09,0x38,0x15,0x81,0x25,0x7f,0x75,8,0x95,3,0x81,6,0xc0,0xc0};
+#endif
+
 uint8_t const *tud_hid_descriptor_report_cb(uint8_t instance) {
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled()){switch(instance){case 0:return desc_gamepad_report;case 1:return desc_keyboard_report;case 2:return desc_mouse_report;case 3:return desc_dx_report;case 4:return desc_mode_report;default:return NULL;}}
+  if(instance==3)return desc_mode_report;
+#endif
   switch (instance) {
     case BEEF_HID_INSTANCE_GAMEPAD:
       return desc_gamepad_report;
@@ -179,10 +195,13 @@ enum {
   ITF_NUM_GAMEPAD,
   ITF_NUM_KEYBOARD,
   ITF_NUM_CONFIG,
+#if BEEF_DX_RP2354B
+  ITF_NUM_MODE,
+#endif
   ITF_NUM_TOTAL
 };
 
-#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + (2 * TUD_HID_DESC_LEN))
+#define CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_HID_INOUT_DESC_LEN + ((ITF_NUM_TOTAL-1) * TUD_HID_DESC_LEN))
 #define EPNUM_GAMEPAD_OUT 0x01
 #define EPNUM_GAMEPAD_IN  0x81
 #define EPNUM_KEYBOARD_IN 0x82
@@ -200,10 +219,26 @@ static uint8_t const desc_configuration[] = {
 
   TUD_HID_DESCRIPTOR(ITF_NUM_CONFIG, 0, HID_ITF_PROTOCOL_NONE,
                      sizeof(desc_config_report), EPNUM_CONFIG_IN, 64, 1)
+#if BEEF_DX_RP2354B
+  ,TUD_HID_DESCRIPTOR(ITF_NUM_MODE,0,HID_ITF_PROTOCOL_NONE,sizeof(desc_mode_report),0x85,64,1)
+#endif
 };
+#if BEEF_DX_RP2354B
+static const uint8_t desc_dx_configuration[]={
+ TUD_CONFIG_DESCRIPTOR(1,5,0,TUD_CONFIG_DESC_LEN+TUD_HID_INOUT_DESC_LEN+4*TUD_HID_DESC_LEN,0,100),
+ TUD_HID_INOUT_DESCRIPTOR(0,0,HID_ITF_PROTOCOL_NONE,sizeof(desc_gamepad_report),0x01,0x81,64,1),
+ TUD_HID_DESCRIPTOR(1,0,HID_ITF_PROTOCOL_NONE,sizeof(desc_keyboard_report),0x82,64,1),
+ TUD_HID_DESCRIPTOR(2,0,HID_ITF_PROTOCOL_NONE,sizeof(desc_mouse_report),0x83,64,1),
+ TUD_HID_DESCRIPTOR(3,0,HID_ITF_PROTOCOL_NONE,sizeof(desc_dx_report),0x84,64,1),
+ TUD_HID_DESCRIPTOR(4,0,HID_ITF_PROTOCOL_NONE,sizeof(desc_mode_report),0x85,64,1)
+};
+#endif
 
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
   (void)index;
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled())return desc_dx_configuration;
+#endif
   return desc_configuration;
 }
 
@@ -219,6 +254,9 @@ static char const *manufacturer_string(void) {
 }
 
 static char const *product_string(void) {
+#if BEEF_DX_RP2354B
+  if(rp_dx_enabled())return "beatmania IIDX controller premium model";
+#endif
   switch (controller_type()) {
     case CONTROLLER_IIDX_ENTRY:
       return "beatmania IIDX controller entry model";

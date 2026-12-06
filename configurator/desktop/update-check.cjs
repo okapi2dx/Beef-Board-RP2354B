@@ -1,7 +1,19 @@
 const RELEASE_API = 'https://api.github.com/repos/okapi2dx/Beef-Board-RP2354B/releases/latest';
 function parseVersion(tag) {
-  const match = /^v?(\d+(?:\.\d+)*)$/i.exec(String(tag || '').trim());
-  return match ? match[1].split('.').map(Number) : null;
+  const value = String(tag || '').trim();
+  const release = /^V(\d+)\.(\d{2})(?:\.(\d+))?$/i.exec(value);
+  if (release) {
+    const parts = [Number(release[1]), 0, Number(release[2])];
+    if (release[3] !== undefined) parts.push(Number(release[3]));
+    return parts;
+  }
+  const semver = /^(\d+)\.(\d+)\.(\d+)$/.exec(value);
+  return semver ? semver.slice(1).map(Number) : null;
+}
+
+function formatReleaseVersion(version) {
+  const match = /^(\d+)\.0\.(\d+)$/.exec(String(version));
+  return match ? `V${Number(match[1])}.${match[2].padStart(2, '0')}` : String(version);
 }
 
 function compareVersions(left, right) {
@@ -68,4 +80,4 @@ async function checkForFirmwareUpdate(fetchImpl, board, currentVersion) {
   if (!assets.some(asset => asset.name === entry.asset && asset.state === 'uploaded')) return null;
   return { board, currentVersion, latestVersion: entry.version, releaseUrl, updateAvailable: compareVersions(entry.version, currentVersion) > 0 };
 }
-module.exports = { RELEASE_API, parseVersion, compareVersions, checkForUpdate, checkForFirmwareUpdate };
+module.exports = { RELEASE_API, parseVersion, compareVersions, formatReleaseVersion, checkForUpdate, checkForFirmwareUpdate };
