@@ -46,6 +46,20 @@ export async function setUsbMode(device: HIDDevice, mode: UsbMode): Promise<void
 }
 
 export type UsbModeConnection = { device: HIDDevice; info: UsbModeStatus };
+class UsbModeError extends Error {}
+const multipleBoards = 'Beefboardが複数検出されました。1台だけ接続してください。';
+
+export async function usbLocation(device: HIDDevice): Promise<string> {
+  if (!window.beefNative?.usbLocation) throw new UsbModeError('USB接続先を確認できる最新版のアプリを使用してください。');
+  const output = await window.beefNative.usbLocation();
+  const rows = output.trim().split(/\r?\n/).filter(Boolean);
+  if (rows.length > 1) throw new UsbModeError(multipleBoards);
+  const identity = [device.vendorId, device.productId].map(n => n.toString(16).padStart(4, '0')).join('').toUpperCase();
+  const row = rows[0]?.toUpperCase();
+  if (!row?.startsWith(identity + ':') || !row.slice(9)) throw new Error('USB接続先を確認できません。');
+  return row.slice(9);
+}
+
 export async function discoverUsbMode(allowPermission = false, refreshPermission = false): Promise<UsbModeConnection | null> {
   let devices = (await navigator.hid.getDevices()).filter(hasUsbModeFeature);
   if (allowPermission && (!devices.length || refreshPermission)) {
@@ -53,11 +67,11 @@ export async function discoverUsbMode(allowPermission = false, refreshPermission
     else await navigator.hid.requestDevice({ filters: usbModeFilters });
     devices = (await navigator.hid.getDevices()).filter(hasUsbModeFeature);
   }
-  if (devices.length > 1) throw new Error('Beefboardが複数検出されました。1台だけ接続してください。');
+  if (devices.length > 1) throw new UsbModeError(multipleBoards);
   if (!devices.length) return null;
   return { device: devices[0], info: await readUsbMode(devices[0]) };
 }
-export async function waitForUsbMode(target: UsbMode, signal?: AbortSignal, timeoutMs = 15000): Promise<UsbModeConnection> {
+export async function waitForUsbMode(target: UsbMode, expectedLocation: string, signal?: AbortSignal, timeoutMs = 15000): Promise<UsbModeConnection> {
   const deadline = Date.now() + timeoutMs;
   let nextPermission = Date.now() + 600;
   while (Date.now() < deadline && !signal?.aborted) {
@@ -65,10 +79,15 @@ export async function waitForUsbMode(target: UsbMode, signal?: AbortSignal, time
       const allow = Date.now() >= nextPermission;
       if (allow) nextPermission = Date.now() + 2000;
       const found = await discoverUsbMode(allow && !!window.beefNative?.authorizeUsbMode, true);
-      if (found?.info.status === 2) throw new Error('起動モードの保存に失敗しました。');
-      if (found && found.info.current === target && found.info.saved === target && found.info.status === 0) return found;
+      if (found?.info.status === 2) throw new UsbModeError('起動モードの保存に失敗しました。');
+      if (found && found.info.current === target && found.info.saved === target && found.info.status === 0) {
+        if (await usbLocation(found.device) !== expectedLocation) {
+          throw new UsbModeError('切替前と異なる基板またはUSBポートを検出しました。元の基板だけを接続してください。');
+        }
+        if (!signal?.aborted && found.device.opened) return found;
+      }
     } catch (error) {
-      if (String(error).includes('保存に失敗')) throw error;
+      if (error instanceof UsbModeError) throw error;
       // A removed HID handle is expected while the firmware reboots.
     }
     await new Promise(resolve => setTimeout(resolve, 250));

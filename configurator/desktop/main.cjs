@@ -123,6 +123,15 @@ async function start() {
     const code = `navigator.hid.requestDevice({filters:[{vendorId:${identity.vendorId},productId:${identity.productId},usagePage:65515,usage:1}]}).then(devices=>devices.length)`;
     return window.webContents.executeJavaScript(code, true);
   });
+  ipcMain.handle('beef:usb-location', async event => {
+    authorize(event);
+    const script = fs.readFileSync(path.join(__dirname, 'usb-location.ps1'), 'utf8');
+    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const exec = require('node:util').promisify(require('node:child_process').execFile);
+    const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, timeout: 8000 });
+    return stdout;
+  });
   ipcMain.handle('beef:authorize-usb-mode', async event => {
     authorize(event);
     if (usbModeGrantPending) return 0;

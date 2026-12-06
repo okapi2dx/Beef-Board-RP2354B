@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('beefNative', {
   selectFirmware: () => ipcRenderer.invoke('beef:select-firmware'),
   flashFirmware: () => ipcRenderer.invoke('beef:flash-firmware'),
   restartDfu: () => ipcRenderer.invoke('beef:restart-dfu'),
+  usbLocation: () => ipcRenderer.invoke('beef:usb-location'),
   authorizeUsbMode: () => ipcRenderer.invoke('beef:authorize-usb-mode'),
   authorizeHidIdentity: identity => ipcRenderer.invoke('beef:authorize-hid-identity', identity),
   getVersion: () => ipcRenderer.invoke('beef:get-version'),

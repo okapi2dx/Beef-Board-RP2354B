@@ -156,6 +156,7 @@ if (window.top === window && location.origin === 'https://beefboard-configurator
     selectFirmware: () => call('select', {}, 0x7fffffff),
     flashFirmware: () => call('flash', {}, 125000),
     restartDfu: () => call('restart', {}, 65000),
+    usbLocation: () => call('usbLocation', {}, 10000),
     authorizeUsbMode: async () => (await hid.requestDevice({ filters: [{ usagePage: 0xffeb, usage: 2 }] })).length,
     authorizeHidIdentity: async identity => (await hid.requestDevice({ filters: [{ ...identity, usagePage: 0xffeb, usage: 1 }] })).length,
     onLog: callback => subscribe('log', callback),

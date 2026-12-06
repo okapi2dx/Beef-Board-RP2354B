@@ -64,13 +64,27 @@ test('native mode permission is requested only when needed, then validated', asy
   assert.equal((await m.discoverUsbMode(true)).info.current, 1); assert.equal(b.writes.length, 0);
 });
 test('reconnect waits through an absent/stale identity and verifies current and saved mode', async () => {
+  window.beefNative.usbLocation = async () => '1CCF8048:PORT:A';
   const next = board(status(1, 1)); let reads = 0;
   navigator.hid.getDevices = async () => ++reads < 2 ? [] : [next];
-  const found = await m.waitForUsbMode(1, undefined, 1500); assert.equal(found.device, next);
+  const found = await m.waitForUsbMode(1, 'PORT:A', undefined, 1500); assert.equal(found.device, next);
   const wrongSaved = board(status(1, 0)); navigator.hid.getDevices = async () => [wrongSaved];
   const timeoutMessage = /切替先のUSBモードを確認できませんでした/;
-  await assert.rejects(() => m.waitForUsbMode(1, undefined, 1), timeoutMessage);
+  await assert.rejects(() => m.waitForUsbMode(1, 'PORT:A', undefined, 1), timeoutMessage);
   const abort = new AbortController(); abort.abort();
-  await assert.rejects(() => m.waitForUsbMode(1, abort.signal, 100), timeoutMessage);
+  await assert.rejects(() => m.waitForUsbMode(1, 'PORT:A', abort.signal, 100), timeoutMessage);
   assert.equal(next.writes.length, 0);
+});
+
+test('reject multiple boards, changed ports and swapped serials without timing out', async () => {
+  const ready = board(status(1, 1));
+  navigator.hid.getDevices = async () => [ready, board()];
+  await assert.rejects(m.waitForUsbMode(1, 'PORT:A', undefined, 500), /複数/);
+  navigator.hid.getDevices = async () => [ready];
+  for (const value of ['OTHER:A', 'PORT:B']) {
+    window.beefNative.usbLocation = async () => '1CCF8048:' + value;
+    await assert.rejects(m.waitForUsbMode(1, 'PORT:A', undefined, 500), /異なる/);
+  }
+  window.beefNative.usbLocation = async () => '1CCF8048:PORT:A\n1CCF8048:OTHER:B';
+  await assert.rejects(m.waitForUsbMode(1, 'PORT:A', undefined, 500), /複数/);
 });

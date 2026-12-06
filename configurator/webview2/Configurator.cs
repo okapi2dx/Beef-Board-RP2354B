@@ -105,10 +105,33 @@ sealed partial class Configurator : Form
         catch (Exception error) { Post(new { id = request.Id, error = error.Message }); }
     }
 
+    string UsbLocation()
+    {
+        string script;
+        using (var reader = new StreamReader(typeof(Configurator).Assembly.GetManifestResourceStream("UsbLocation")))
+            script = reader.ReadToEnd();
+        var options = new ProcessStartInfo {
+            FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
+            Arguments = "-NoProfile -NonInteractive -Command \"" + script + "\"",
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+        };
+        using (var process = Process.Start(options))
+        {
+            var output = process.StandardOutput.ReadToEndAsync();
+            if (!process.WaitForExit(8000)) {
+                process.Kill();
+                throw new TimeoutException("USB接続先の確認がタイムアウトしました。");
+            }
+            if (process.ExitCode != 0) throw new IOException("USB接続先を確認できません。");
+            return output.Result;
+        }
+    }
+
     async Task<object> Dispatch(Request request)
     {
         switch (request.Method)
         {
+            case "usbLocation": return await Task.Run(() => UsbLocation());
             case "devices": return await Discover();
             case "visible": return Visible && WindowState != FormWindowState.Minimized;
             case "release": OpenRelease(request.Url); return null;

@@ -278,7 +278,7 @@ constexpr USB_Descriptor_Device_t generate_device_descriptor(uint16_t vid, uint1
     .ReleaseNumber = VERSION_BCD(0,0,1),
     .ManufacturerStrIndex = STRING_ID_Manufacturer,
     .ProductStrIndex = STRING_ID_Product,
-    .SerialNumStrIndex = NO_DESCRIPTOR,
+    .SerialNumStrIndex = USE_INTERNAL_SERIAL,
     .NumberOfConfigurations = FIXED_NUM_CONFIGURATIONS
   };
 }

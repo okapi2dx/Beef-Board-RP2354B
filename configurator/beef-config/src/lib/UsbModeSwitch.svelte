@@ -3,7 +3,7 @@
   import { Button } from '$lib/components/ui/button';
   import * as Dialog from '$lib/components/ui/alert-dialog';
   import { tr } from '$lib/types/locale.svelte';
-  import { discoverUsbMode, setUsbMode, waitForUsbMode, type UsbMode, type UsbModeStatus } from '$lib/types/usb-mode';
+  import { usbLocation, discoverUsbMode, setUsbMode, waitForUsbMode, type UsbMode, type UsbModeStatus } from '$lib/types/usb-mode';
   let { currentMode = $bindable<UsbMode | null>(null), switching = $bindable(false), onBeforeSwitch, onBeefboardReady }:
     { currentMode?: UsbMode | null; switching?: boolean; onBeforeSwitch?: () => Promise<void>; onBeefboardReady?: (device: HIDDevice) => Promise<void> } = $props();
   let device = $state<HIDDevice | null>(null);
@@ -45,9 +45,11 @@
     const old = device;
     switching = true; message = tr('切り替えています…', 'Switching…');
     try {
+      const location = await usbLocation(old);
+      if (!alive) return;
       if (target !== info.current) await onBeforeSwitch?.();
       await setUsbMode(old, target);
-      const found = await waitForUsbMode(target, abort.signal);
+      const found = await waitForUsbMode(target, location, abort.signal);
       if (!alive) return;
       if (old !== found.device && old.opened) await old.close().catch(() => {});
       device = found.device; info = found.info; currentMode = info.current;

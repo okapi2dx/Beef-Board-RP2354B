@@ -13,6 +13,7 @@ declare global {
 				restartExitCode: number | null;
 			}>;
 			restartDfu(): Promise<{ success: boolean; exitCode: number | null }>;
+			usbLocation?(): Promise<string>;
 			authorizeUsbMode?(): Promise<number>;
 			authorizeHidIdentity(identity: { vendorId: number; productId: number }): Promise<number>;
 			getVersion(): Promise<string>;

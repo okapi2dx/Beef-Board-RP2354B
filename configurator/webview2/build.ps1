@@ -25,6 +25,7 @@ $package = Get-Content -LiteralPath (Join-Path $desktop 'package.json') -Raw | C
 $payload = New-Item -ItemType Directory (Join-Path $stage 'payload')
 Expand-Archive -LiteralPath $sdkFile -DestinationPath (Join-Path $stage 'sdk')
 Copy-Item -LiteralPath (Join-Path $appRoot 'beef-config/build') -Destination (Join-Path $payload 'ui') -Recurse
+Copy-Item (Join-Path $desktop 'usb-location.ps1') -Destination $stage
 $tools = New-Item -ItemType Directory (Join-Path $payload 'avrdude')
 Copy-Item -LiteralPath (Join-Path $appRoot 'beef-tool/avrdude/avrdude.exe'),(Join-Path $appRoot 'beef-tool/avrdude/avrdude.conf') -Destination $tools
 Copy-Item -LiteralPath (Join-Path $appRoot 'LICENSE') -Destination (Join-Path $payload 'Beef-LICENSE.txt')
@@ -42,7 +43,7 @@ try {
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $references = '/r:payload/Microsoft.Web.WebView2.Core.dll', '/r:payload/Microsoft.Web.WebView2.WinForms.dll',
         '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'
-    & $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$artifact" /resource:payload.zip,payload.zip @references *.cs
+    & $compiler /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$artifact" /resource:payload.zip,payload.zip /resource:usb-location.ps1,UsbLocation @references *.cs
     if ($LASTEXITCODE -ne 0) { throw 'WebView2 host build failed.' }
     Copy-Item -LiteralPath $artifact -Destination $output -Force
     Get-Item -LiteralPath (Join-Path $output $artifact) | Select-Object FullName, Length

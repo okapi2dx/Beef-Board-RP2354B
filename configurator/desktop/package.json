@@ -23,6 +23,7 @@
     },
     "files": [
       "main.cjs",
+      "usb-location.ps1",
       "policy.cjs",
       "hid-chooser.cjs",
       "native-flash.cjs",
