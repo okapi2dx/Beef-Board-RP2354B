@@ -9,8 +9,40 @@ const packetSize = 1024;
 let lastConfigPacket: Uint8Array | undefined;
 let lastConfigDevice: HIDDevice | null = null;
 let writeQueue: Promise<void> = Promise.resolve();
-let latestWrite: Promise<void> = writeQueue;
-export function flushPendingConfigWrites(): Promise<void> { return latestWrite; }
+type ConfigWrite = { data: Uint8Array<ArrayBuffer>; pending: Promise<void>; failed: boolean };
+const deviceWrites = new WeakMap<HIDDevice, ConfigWrite>();
+
+function queueConfigWrite(device: HIDDevice, data: Uint8Array<ArrayBuffer>): Promise<void> {
+  const pending = writeQueue.then(async () => {
+    if (device !== appState.device) throw new Error('Device changed while saving settings');
+    if (lastConfigDevice === device && samePacket(lastConfigPacket, data)) return;
+    await withTimeout(device.sendFeatureReport(ReportId.Config, data), 2000, 'Config write');
+    if (device === appState.device) {
+      lastConfigPacket = data.slice();
+      lastConfigDevice = device;
+    }
+  });
+  const write = { data, pending, failed: false };
+  deviceWrites.set(device, write);
+  writeQueue = pending.catch(() => { write.failed = true; });
+  return pending;
+}
+
+export async function flushPendingConfigWrites(): Promise<void> {
+  const device = appState.device;
+  if (!device) return;
+  let write = deviceWrites.get(device);
+  if (write?.failed) {
+    queueConfigWrite(device, write.data);
+    write = deviceWrites.get(device);
+  }
+  while (write) {
+    await write.pending;
+    const next = deviceWrites.get(device);
+    if (next === write) return;
+    write = next;
+  }
+}
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -541,18 +573,7 @@ export async function updateConfig(config: Config): Promise<void> {
     }
     const data = new Uint8Array(configBuffer, 0, offset);
     const device = appState.device;
-    const pending = writeQueue.then(async () => {
-      if (device !== appState.device) throw new Error('Device changed while saving settings');
-      if (lastConfigDevice === device && samePacket(lastConfigPacket, data)) return;
-      await withTimeout(device.sendFeatureReport(ReportId.Config, data), 2000, 'Config write');
-      if (device === appState.device) {
-        lastConfigPacket = data.slice();
-        lastConfigDevice = device;
-      }
-    });
-    latestWrite = pending;
-    writeQueue = pending.catch(() => {});
-    await pending;
+    await queueConfigWrite(device, data);
   } catch (err) {
     throw new Error(`Failed to update config: ${err}`);
   }

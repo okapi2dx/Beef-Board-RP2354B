@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse,struct,subprocess
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--build',type=Path,required=True);p.add_argument('--nm',default='C:/Program Files (x86)/GNU Arm Embedded Toolchain/10 2021.10/bin/arm-none-eabi-nm.exe');a=p.parse_args();d=a.build
 binary=(d/'beef_board_rp2354b.bin').read_bytes();elf=(d/'beef_board_rp2354b.elf').read_bytes();assert elf[:4]==b'\x7fELF' and struct.unpack_from('<H',elf,18)[0]==40
-assert b'Beefboard-RP2354B-V1.01\0' in binary and b'DXOLLER V1.01' in binary
+assert b'Beefboard-RP2354B-V1.02\0' in binary and b'DXOLLER V1.02' in binary
 u=(d/'beef_board_rp2354b.uf2').read_bytes();assert len(u)%512==0;blocks=len(u)//512;seen=set();memory={}
 for i in range(0,len(u),512):
  start,magic,flags,target,size,number,count,family=struct.unpack_from('<8I',u,i)
@@ -38,6 +38,13 @@ def reports(name):
   elif tag==0x84:ids.append(v)
   elif tag in bits:bits[tag]+=size*count
  return top,bits,ids
+# Windows DirectInput requires compatible lighting outputs on the joystick.
+usage, bits, ids = reports('desc_gamepad_report')
+assert usage == (1, 4) and bits == {0x80: 32, 0x90: 64, 0xb0: 0} and not ids
+gamepad = symbol('desc_gamepad_report')
+for index in range(1, 18):
+    size = 1 if index <= 11 else 8
+    assert bytes([0x79, 0x10 + index, 0x75, size, 0x95, 1, 0x91, 2, 0xc0]) in gamepad
 usage,bits,ids=reports('desc_dx_report');assert usage==(0xff00,1) and bits[0x80]==bits[0x90]==512 and not ids
 usage,bits,ids=reports('desc_mode_report');assert usage==(0xffeb,2) and bits[0xb0]==128 and not ids
 usage,bits,ids=reports('desc_mouse_report');assert usage==(1,2) and bits[0x80]==24 and not ids

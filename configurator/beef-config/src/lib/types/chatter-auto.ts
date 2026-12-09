@@ -10,7 +10,7 @@ export class ChatterAutoTuner {
 	}
 
 	observe(button: number, phaseStart: boolean, candidate: boolean,
-		elapsed: number | undefined, currentUnits: number): number | undefined {
+		elapsed: number | undefined, currentUnits: number, precise = false): number | undefined {
 		if (phaseStart) {
 			this.bounced[button] = false;
 			this.intervals[button] = 0;
@@ -21,6 +21,7 @@ export class ChatterAutoTuner {
 		if (!this.bounced[button] || elapsed === undefined) return undefined;
 		// Each firmware interval is truncated to 100 us. The sum can lose
 		// nearly one tick per interval, including the return edge.
-		return Math.min(160, Math.max(currentUnits, elapsed + Math.max(1, this.intervals[button])));
+		const margin = precise ? 1 : Math.max(1, this.intervals[button]);
+		return Math.min(160, Math.max(currentUnits, Math.ceil(elapsed) + margin));
 	}
 }

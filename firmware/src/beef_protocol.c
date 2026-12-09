@@ -33,6 +33,7 @@ static uint32_t command_received_ms;
 static uint32_t config_changed_ms;
 static uint32_t diagnostics_ms;
 static uint16_t diagnostics_sent_buttons;
+static uint16_t diagnostics_sent_edge_sequence;
 static uint8_t diagnostics_data[BEEF_DIAGNOSTICS_SIZE];
 static uint8_t chatter_counts_data[BEEF_CHATTER_COUNTS_SIZE];
 static bool chatter_counts_pending;
@@ -62,9 +63,14 @@ void beef_protocol_init(void) {
   config_changed_ms = 0;
   diagnostics_ms = 0;
   diagnostics_sent_buttons = 0;
+  diagnostics_sent_edge_sequence = 0;
   memset(diagnostics_data, 0, sizeof(diagnostics_data));
   memset(chatter_counts_data, 0, sizeof(chatter_counts_data));
   chatter_counts_pending = false;
+}
+
+uint16_t beef_protocol_sent_edge_sequence(void) {
+  return diagnostics_sent_edge_sequence;
 }
 
 void beef_protocol_set_diagnostics(uint8_t const data[BEEF_DIAGNOSTICS_SIZE]) {
@@ -174,17 +180,23 @@ void beef_protocol_task(void) {
   }
 
   if (tud_mounted() && tud_hid_n_ready(BEEF_HID_INSTANCE_CONFIG)) {
+    uint16_t const buttons = (uint16_t)(diagnostics_data[0] | ((uint16_t)diagnostics_data[1] << 8));
+    uint16_t const edge_sequence = (uint16_t)(
+        diagnostics_data[BEEF_DIAGNOSTICS_EDGE_SEQUENCE_OFFSET] |
+        ((uint16_t)diagnostics_data[BEEF_DIAGNOSTICS_EDGE_SEQUENCE_OFFSET + 1u] << 8));
     if (chatter_counts_pending) {
       if (tud_hid_n_report(BEEF_HID_INSTANCE_CONFIG,
                            BEEF_REPORT_CHATTER_COUNTS,
                            chatter_counts_data, sizeof(chatter_counts_data)))
         chatter_counts_pending = false;
-    } else if (((uint16_t)(diagnostics_data[0] | ((uint16_t)diagnostics_data[1] << 8)) != diagnostics_sent_buttons ||
+    } else if ((buttons != diagnostics_sent_buttons ||
+                edge_sequence != diagnostics_sent_edge_sequence ||
                 (uint32_t)(now - diagnostics_ms) >= 20u) &&
                tud_hid_n_report(BEEF_HID_INSTANCE_CONFIG,
                                 BEEF_REPORT_DIAGNOSTICS_STREAM,
                                 diagnostics_data, sizeof(diagnostics_data))) {
-      diagnostics_sent_buttons = (uint16_t)(diagnostics_data[0] | ((uint16_t)diagnostics_data[1] << 8));
+      diagnostics_sent_buttons = buttons;
+      diagnostics_sent_edge_sequence = edge_sequence;
       if ((uint32_t)(now - diagnostics_ms) >= 20u) {
         diagnostics_ms = now;
         chatter_counts_pending = true;

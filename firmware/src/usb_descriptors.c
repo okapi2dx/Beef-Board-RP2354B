@@ -32,7 +32,7 @@ static tusb_desc_device_t desc_device = {
   .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
   .idVendor = USB_VID_DEFAULT,
   .idProduct = USB_PID_RP2354B,
-  .bcdDevice = 0x0100,
+  .bcdDevice = 0x0104,
   .iManufacturer = 0x01,
   .iProduct = 0x02,
   .iSerialNumber = 0x03,
@@ -64,6 +64,25 @@ uint8_t const *tud_descriptor_device_cb(void) {
   }
   return (uint8_t const *)&desc_device;
 }
+
+/* Give each light its own logical collection and name, as on AT90.
+ * Windows DirectInput omits the joystick with bare ordinal output ranges. */
+#define LIGHT_STRING_BASE 0x10
+#define BUTTON_LIGHT(n) \
+  0x05, 0x0A, 0x09, (n), 0xA1, 0x02, \
+    0x05, 0x09, 0x09, (n), 0x79, LIGHT_STRING_BASE + (n), \
+    0x75, 0x01, 0x95, 0x01, 0x91, 0x02, 0xC0
+#define RGB_CHANNEL(channel, n) \
+  0x05, 0x0A, 0x09, (channel), 0xA1, 0x02, \
+    0x05, 0x08, 0x09, 0x4B, 0x79, LIGHT_STRING_BASE + (n), \
+    0x75, 0x08, 0x95, 0x01, 0x91, 0x02, 0xC0
+
+static char const *const light_names[] = {
+  "Button 1", "Button 2", "Button 3", "Button 4", "Button 5", "Button 6",
+  "Button 7", "Button 8", "Button 9", "Button 10", "Button 11",
+  "Turntable R", "Turntable G", "Turntable B",
+  "Centre Bar R", "Centre Bar G", "Centre Bar B"
+};
 
 /*
  * IIDX joystick report, matching the AT90 firmware layout:
@@ -101,37 +120,14 @@ static uint8_t const desc_gamepad_report[] = {
     0x95, 0x01,
     0x81, 0x03,
 
-    /* Host-controlled button lights: 11 bits + 5 padding. */
-    0x05, 0x0A,
-    0x19, 0x01,
-    0x29, 0x0B,
-    0x75, 0x01,
-    0x95, 0x0B,
-    0x91, 0x02,
-    0x75, 0x05,
-    0x95, 0x01,
-    0x91, 0x03,
+    BUTTON_LIGHT(1), BUTTON_LIGHT(2), BUTTON_LIGHT(3), BUTTON_LIGHT(4),
+    BUTTON_LIGHT(5), BUTTON_LIGHT(6), BUTTON_LIGHT(7), BUTTON_LIGHT(8),
+    BUTTON_LIGHT(9), BUTTON_LIGHT(10), BUTTON_LIGHT(11),
+    0x75, 0x05, 0x95, 0x01, 0x91, 0x01, /* Five padding bits */
 
-    /*
-     * TT RGB + center RGB: R,G,B,R,G,B.
-     *
-     * A Variable Output item must have local Usage items for the fields it
-     * describes. The previous descriptor emitted six variable bytes without
-     * any usages after the button-light Output item. Windows HIDCLASS rejects
-     * that interface with CM_PROB_FAILED_START (Code 10).
-     *
-     * Ordinal usages 12..17 match the six lighting channels and keep the
-     * 8-byte OUT report layout unchanged.
-     */
-    0x05, 0x0A,     /* Usage Page (Ordinal) */
-    0x19, 0x0C,     /* Usage Minimum (12) */
-    0x29, 0x11,     /* Usage Maximum (17) */
-    0x15, 0x00,
-    0x26, 0xFF, 0x00,
-    0x75, 0x08,
-    0x95, 0x06,
-    0x91, 0x02,
-
+    0x15, 0x00, 0x26, 0xFF, 0x00, /* RGB values 0..255 */
+    RGB_CHANNEL(1, 12), RGB_CHANNEL(2, 13), RGB_CHANNEL(3, 14),
+    RGB_CHANNEL(1, 15), RGB_CHANNEL(2, 16), RGB_CHANNEL(3, 17),
   0xC0
 };
 
@@ -286,6 +282,10 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     char const *str = NULL;
     if (index == STRID_MANUFACTURER) str = manufacturer_string();
     if (index == STRID_PRODUCT) str = product_string();
+    if (index > LIGHT_STRING_BASE &&
+        index <= LIGHT_STRING_BASE + sizeof(light_names) / sizeof(light_names[0])) {
+      str = light_names[index - LIGHT_STRING_BASE - 1];
+    }
     if (!str) return NULL;
 
     count = strlen(str);

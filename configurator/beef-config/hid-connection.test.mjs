@@ -17,9 +17,9 @@ try {
  let source=await readFile(new URL('./src/lib/types/hid.ts',import.meta.url),'utf8');
  source=source.replace("import { appState, onDisconnect } from '$lib/types/state.svelte';",'const appState=globalThis.__hidState; const onDisconnect=async()=>{appState.device=null;};')
   .replace('$lib/types/feature-report',feature).replace('$lib/types/board',board);
- const {waitForReconnection,readBoardInfo,readDiagnostics,readFirmwareInfo,parseDiagnostics,parseChatterCounts}=await import(await moduleFile('hid',source));
+ const {detectDevice,deviceSerialNumber,waitForReconnection,readBoardInfo,readDiagnostics,readFirmwareInfo,parseDiagnostics,parseChatterCounts}=await import(await moduleFile('hid',source));
  const info=Uint8Array.from([0x42,0x45,0x45,0x46,1,3,2,0,63,0,4]);
- const device={vendorId:0x1ccf,productId:0x1018,productName:'BEEF BOARD',opened:true,
+ const device={vendorId:0x1ccf,productId:0x1018,productName:'BEEF BOARD',opened:true,serialNumber:'SAME-BOARD',
   collections:[{usagePage:0xffeb,usage:1}], receiveFeatureReport:async id=>new DataView((id===6?info:new Uint8Array(139)).buffer)};
  let requests=0,granted=false;
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{getDevices:async()=>granted?[device]:[],addEventListener(){},requestDevice:async()=>{
@@ -32,8 +32,77 @@ try {
  }}};
  let now=0;Date.now=()=>now;
  globalThis.setTimeout=(callback,delay=0)=>originalTimer(()=>{now+=Number(delay)||0;callback();},0);
- await waitForReconnection(5000,{vendorId:0x1ccf,productId:0x1018});
+ await waitForReconnection(5000,{vendorId:0x1ccf,productId:0x1018},null,{serial:'SAME-BOARD',port:null});
  assert.equal(requests,2);assert.equal(state.device,device);
+
+ const first = {...device, serialNumber:'BOARD-A'};
+ const second = {...device, serialNumber:'BOARD-B'};
+ first.receiveFeatureReport = async () => assert.fail('The unselected board must not be opened or read');
+ globalThis.window = {};
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{requestDevice:async()=>[first,second]}}});
+ assert.equal(await detectDevice(async options => {
+  assert.deepEqual(options,[first,second]);
+  return second;
+ }),second);
+ assert.equal(deviceSerialNumber(second),'BOARD-B');
+ assert.equal(await detectDevice(async () => null),null);
+ assert.equal(await detectDevice(),null);
+
+ const electronDevice = {...device};
+ const electronSecond = {...device};
+ globalThis.window = {beefNative:{discoverHidDevices:async()=>{
+  window.beefDiscoveredBoards=[
+   {device:electronDevice,serialNumber:'ELECTRON-BOARD'},
+   {device:electronSecond,serialNumber:'ELECTRON-SECOND'}
+  ];
+ }}};
+ assert.equal(await detectDevice(async options => {
+  assert.deepEqual(options.map(deviceSerialNumber),['ELECTRON-BOARD','ELECTRON-SECOND']);
+  return options[1];
+ }),electronSecond);
+ assert.equal(deviceSerialNumber(electronSecond),'ELECTRON-SECOND');
+ assert.equal(window.beefDiscoveredBoards,undefined);
+ assert.equal(await detectDevice(undefined,'ELECTRON-BOARD'),electronDevice);
+ assert.equal(await detectDevice(undefined,'MISSING-BOARD'),null);
+
+ const dxollerOnly = {...device, serialNumber:'DX-BOARD', collections:[{usagePage:0xffeb,usage:2}],
+   receiveFeatureReport:async () => assert.fail('The DXOLLER board must not be opened as a settings device')};
+ assert.equal(await detectDevice(async options => {
+   assert.deepEqual(options,[electronDevice,electronSecond,dxollerOnly]);
+   return dxollerOnly;
+ },undefined,async()=>[dxollerOnly]),dxollerOnly);
+ assert.equal(await detectDevice(undefined,'DX-BOARD',async()=>[dxollerOnly]),null);
+
+ const rebooted = {...device};
+ const spare = {...device, serialNumber:'SPARE'};
+ let discoveryAttempts = 0;
+ state.device = device;
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{
+  getDevices:async()=>++discoveryAttempts === 1 ? [spare] : [spare,rebooted],
+  addEventListener(){}
+ }}});
+ globalThis.window={};
+ await waitForReconnection(5000,{vendorId:device.vendorId,productId:device.productId},device);
+ assert.equal(state.device,rebooted);
+ assert.ok(discoveryAttempts>=2);
+ await assert.rejects(waitForReconnection(5000,undefined,null),/再接続先を特定できません/);
+
+ const dfuBoard = {...rebooted,vendorId:0xfeed,productId:0,serialNumber:undefined};
+ const dfuSpare = {...spare,vendorId:0xfeed,productId:0};
+ globalThis.window={beefNative:{usbLocation:async()=> 'FEED0000:PORT-2:SPARE\nFEED0000:PORT-1:-'}};
+ Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{
+  getDevices:async()=>[dfuSpare,dfuBoard],addEventListener(){}
+ }}});
+ await assert.rejects(waitForReconnection(5000,undefined,null,{serial:null,port:'PORT-1'}),/timed out/);
+ window.beefNative.usbLocation=async()=> 'FEED0000:PORT-1:-';
+ navigator.hid.getDevices=async()=>[dfuBoard];
+ await waitForReconnection(5000,undefined,null,{serial:null,port:'PORT-1'});
+ assert.equal(state.device,dfuBoard);
+
+ // A board on the right port with a different serial still cannot be accepted.
+ window.beefNative.usbLocation=async()=> 'FEED0000:PORT-1:SPARE';
+ navigator.hid.getDevices=async()=>[dfuSpare];
+ await assert.rejects(waitForReconnection(5000,undefined,null,{serial:'SAME-BOARD',port:'PORT-1'}),/timed out/);
 
  // Resetting legacy AT90 configuration restores the default USB identity.
  // Desktop reconnection must authorize the post-reset VID/PID without a HID chooser.
@@ -92,10 +161,10 @@ try {
 
  // A stale HID handle may never settle after USB re-enumeration. Reconnect
  // must skip it instead of getting stuck forever before the overall timeout.
- const staleDevice={...defaultDevice,opened:true,receiveFeatureReport:async()=>new Promise(()=>{}),close:async()=>new Promise(()=>{})};
+ const staleDevice={...defaultDevice,serialNumber:'STALE-HANDLE',opened:true,receiveFeatureReport:async()=>new Promise(()=>{}),close:async()=>new Promise(()=>{})};
  granted=true;state.device=null;
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{getDevices:async()=>[staleDevice,defaultDevice],addEventListener(){},requestDevice:async()=>[]}}});
- await waitForReconnection(5000,[{vendorId:0xfeed,productId:0x0000}]);
+ await waitForReconnection(5000,[{vendorId:0xfeed,productId:0x0000}],null,{serial:'SAME-BOARD',port:null});
  assert.equal(state.device,defaultDevice);
 
  // Windows/Electron can leave discovery or the HID chooser unresolved. The
@@ -103,10 +172,10 @@ try {
  // forever, so the user can retry.
  state.device=null;globalThis.window={beefNative:{authorizeHidIdentity:async()=>new Promise(()=>{})}};
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{getDevices:async()=>[],addEventListener(){},requestDevice:async()=>[]}}});
- await assert.rejects(waitForReconnection(5000,{vendorId:0x1ccf,productId:0x1018}),/timed out/);
+ await assert.rejects(waitForReconnection(5000,{vendorId:0x1ccf,productId:0x1018},null,{serial:'SAME-BOARD',port:null}),/timed out/);
  globalThis.window={};
  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{hid:{getDevices:async()=>new Promise(()=>{}),addEventListener(){}}}});
- await assert.rejects(waitForReconnection(5000),/timed out/);
+ await assert.rejects(waitForReconnection(5000,undefined,null,{serial:'SAME-BOARD',port:null}),/timed out/);
 
  const diagnostics=new Uint8Array(24);diagnostics[0]=4;diagnostics[13]=80;
  const version=Uint8Array.from([0,0,0,0,0,1,1]);
@@ -196,7 +265,7 @@ try {
   addEventListener:(_,listener)=>{removalListener=listener;}
  }}});
  globalThis.window={};
- await waitForReconnection(5000, {vendorId:0xfeed,productId:0x0000});
+ await waitForReconnection(5000, {vendorId:0xfeed,productId:0x0000},null,{serial:'SAME-BOARD',port:null});
  assert.equal(state.device,survivingDevice,'Reconnect must retry after removal during board detection');
  console.log('PASS: delayed USB identity permission/reconnect; diagnostic/version layouts; legacy LED telemetry');
 } finally {

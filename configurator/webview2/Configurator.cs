@@ -89,6 +89,7 @@ sealed partial class Configurator : Form
         public int Id { get; set; }
         public string Method { get; set; }
         public string Device { get; set; }
+        public string Port { get; set; }
         public int Report { get; set; }
         public string Data { get; set; }
         public string Url { get; set; }
@@ -137,8 +138,8 @@ sealed partial class Configurator : Form
             case "release": OpenRelease(request.Url); return null;
             case "fetchRelease": return await Task.Run(() => FetchRelease(request.Url));
             case "select": return SelectFirmware();
-            case "flash": return await FlashFirmware();
-            case "restart": return await RestartDfu();
+            case "flash": return await FlashFirmware(request.Port);
+            case "restart": return await RestartDfu(request.Port);
         }
 
         HidDevice device;
@@ -181,7 +182,7 @@ sealed partial class Configurator : Form
             if (!devices.ContainsKey(device.Path)) devices.Add(device.Path, device);
         return devices.Values.Select(device => new {
             id = device.Path, vendorId = device.VendorId, productId = device.ProductId, productName = device.ProductName,
-            usagePage = device.UsagePage, usage = device.Usage, inputLength = device.InputLength,
+            serialNumber = device.SerialNumber, usagePage = device.UsagePage, usage = device.Usage, inputLength = device.InputLength,
             features = device.Features.ToDictionary(entry => entry.Key.ToString(), entry => entry.Value)
         }).ToArray();
     }
@@ -192,7 +193,9 @@ sealed partial class Configurator : Form
         Uri parsed;
         bool manifest = Uri.TryCreate(url, UriKind.Absolute, out parsed) &&
             url.StartsWith(Repository + "releases/download/", StringComparison.Ordinal) &&
-            parsed.AbsolutePath.EndsWith("/firmware-versions.json", StringComparison.Ordinal) &&
+            System.Text.RegularExpressions.Regex.IsMatch(parsed.AbsolutePath,
+                @"/firmware-versions(?:-(?:V\d+\.\d{2}(?:\.\d+)?|\d+\.\d+\.\d+))?\.json$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase) &&
             String.IsNullOrEmpty(parsed.Query) && String.IsNullOrEmpty(parsed.Fragment);
         if (url != api && !manifest) throw new ArgumentException("Unsupported update URL.");
         var request = (HttpWebRequest)WebRequest.Create(url);

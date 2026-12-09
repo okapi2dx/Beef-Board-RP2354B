@@ -3,8 +3,8 @@
   import { onMount } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import * as AlertDialog from '$lib/components/ui/alert-dialog';
-  import { appState, onDisconnect } from '$lib/types/state.svelte';
-  import { at90ReconnectIdentities, Command, sendCommand, waitForReconnection } from '$lib/types/hid';
+  import { appState, getDfuReconnectTarget, onDisconnect } from '$lib/types/state.svelte';
+  import { at90ReconnectIdentities, captureReconnectTarget, Command, sendCommand, waitForReconnection } from '$lib/types/hid';
   import { tr } from '$lib/types/locale.svelte';
   import { formatDisplayVersion } from '$lib/types/version';
   let selected = $state<{ name: string; bytes: number; commitHash: string | null; version: string | null } | null>(null);
@@ -23,7 +23,9 @@
     busy = true; appState.disableConfigTab = true;
     navigator.hid.removeEventListener('disconnect', onDisconnect);
     try {
+      const target = await captureReconnectTarget(appState.device);
       await sendCommand(Command.Bootloader);
+      appState.dfuTarget = target;
       await onDisconnect();
       appState.dfuReconnectAvailable = true;
       message = '書き込みモードに切り替えました。数秒待って「書き込み開始」を押してください。';
@@ -39,19 +41,16 @@
     appState.dfuReconnectAvailable = true;
     message = '書き込み中です。USBを抜かず、アプリを閉じないでください。';
     try {
-      const result = await window.beefNative!.flashFirmware();
+      const target = await getDfuReconnectTarget(true);
+      const result = await window.beefNative!.flashFirmware(target.port);
       if (!result.success) {
         message = `書き込みに失敗しました（終了コード: ${result.exitCode}）。下のログを確認してください。`;
         return;
       }
       message = '書き込み・照合が完了しました。通常モードのUSB再接続を待っています…';
-      try {
-        await waitForReconnection(20000, at90ReconnectIdentities);
-      } catch (err) {
-        if (!result.restartSuccess) throw new Error(`START_APP 終了コード ${result.restartExitCode ?? '不明'} / ${err}`);
-        throw err;
-      }
+      await waitForReconnection(20000, at90ReconnectIdentities, null, target);
       appState.dfuReconnectAvailable = false;
+      appState.dfuTarget = null;
       message = '書き込みが完了し、通常モードへ自動再接続しました。';
     } catch (err) {
       if (message.startsWith('書き込み・照合が完了しました')) {
@@ -65,8 +64,8 @@
 </script>
 
 <div class="space-y-5">
-  <h2 class="icon-panel-heading text-xl font-bold"><HeadingIcon kind="firmware" />{tr('ファームウェア書き込み（beef-tool方式）', 'Firmware Flashing (beef-tool method)')}</h2>
-  <p>{tr('旧beef-toolと同じ書き込みツールを内蔵しています。書き込み成功後は通常モードへ自動で再起動・再接続します。', 'The app includes the same flashing tool as beef-tool and automatically restarts and reconnects the board in normal mode after a successful flash.')}</p>
+  <h2 class="icon-panel-heading text-xl font-bold mb-3!"><HeadingIcon kind="firmware" />{tr('ファームウェア書き込み（beef-tool方式）', 'Firmware Flashing (beef-tool method)')}</h2>
+  <p class="mb-3!">{tr('書き込み成功後は通常モードへ自動で再起動・再接続します。', 'After a successful flash, the board restarts and reconnects automatically.')}</p>
   <div class="space-y-2 settings-group">
     <h3 class="font-semibold">{tr('1. ファームウェアを選択', '1. Select firmware')}</h3>
     <Button variant="outline" class="reset-action-button" onclick={select} disabled={busy}>{tr('HEXファイルを選択', 'Select HEX file')}</Button>

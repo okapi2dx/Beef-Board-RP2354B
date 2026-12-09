@@ -66,6 +66,9 @@ export type Diagnostics = {
   rawButtons: number;
   edgeSequence: number;
   edgeEvents: number[];
+  rawEdgeSlots?: boolean[];
+  preciseEdgeSlots?: boolean[];
+  inputLossCount?: number;
   edgeDetected?: (boolean | undefined)[];
 };
 
@@ -83,6 +86,7 @@ export function parseChatterCounts(data: DataView): ChatterCounts {
 
 export function parseDiagnostics(data: DataView): Diagnostics {
   const extended = data.byteLength === 60 || data.byteLength === 63;
+  const precise = extended && data.getUint16(30, true) === 0x4242 && data.getUint16(32, true) === 0x0102;
   return {
     buttons: data.getUint16(0, true), sensorAB: data.getUint8(2), raw: data.getUint8(3),
     filtered: data.getUint8(4), output: data.getUint8(5), direction: data.getInt8(6),
@@ -96,6 +100,11 @@ export function parseDiagnostics(data: DataView): Diagnostics {
     rawButtons: extended ? data.getUint16(38, true) : data.byteLength >= 48 ? data.getUint16(46, true) : data.getUint16(0, true),
     edgeSequence: extended ? data.getUint16(40, true) : data.byteLength >= 62 ? data.getUint16(48, true) : 0,
     // v38 packs six [state/button, interval low, interval high] records.
+    rawEdgeSlots: extended ? Array.from({ length: 6 }, (_, i) =>
+      (data.getUint16(43 + i * 3, true) & 0xc000) === 0x8000) : [],
+    inputLossCount: precise ? data.getUint32(34, true) : undefined,
+    preciseEdgeSlots: precise ? Array.from({ length: 6 }, (_, i) =>
+      (data.getUint16(43 + i * 3, true) & 0xc000) === 0x8000 && Boolean(data.getUint8(42 + i * 3) & 0x10)) : [],
     edgeDetected: extended ? Array.from({ length: 6 }, (_, i) => {
       const word = data.getUint16(43 + i * 3, true);
       return word & 0x4000 ? Boolean(word & 0x8000) : undefined;
@@ -133,7 +142,7 @@ function hasConfigCollection(device: HIDDevice): boolean {
     collection.usagePage === BEEF_CONFIG_USAGE_PAGE && collection.usage === BEEF_CONFIG_USAGE);
 }
 
-function isBeefDevice(device: HIDDevice): boolean {
+export function isBeefDevice(device: HIDDevice): boolean {
   if (!hasConfigCollection(device)) return false;
   if (device.vendorId === 0xfeed && device.productId === 0x0000) return device.productName === 'BEEF BOARD';
   if (device.vendorId === RP2354B_BEEF_VENDOR_ID && device.productId === RP2354B_BEEF_PRODUCT_ID) {
@@ -221,12 +230,59 @@ async function openVerifiedConfigDevice(
   return null;
 }
 
+type UsbPort = { identity: string; port: string; serial: string | null };
+export type ReconnectTarget = { serial: string | null; port: string | null };
+
+async function usbPorts(): Promise<UsbPort[]> {
+  if (!window.beefNative?.usbLocation) return [];
+  const rows = await window.beefNative.usbLocation();
+  return rows.split(/\r?\n/).flatMap(row => {
+    const match = /^([0-9A-F]{8}):([^:]+):([^:]+)$/i.exec(row.trim().toUpperCase());
+    return match ? [{ identity: match[1], port: match[2], serial: match[3] === '-' ? null : match[3] }] : [];
+  });
+}
+
+function hidIdentity(device: HIDDevice): string {
+  return [device.vendorId, device.productId].map(id => id.toString(16).padStart(4, '0')).join('').toUpperCase();
+}
+
+export async function captureReconnectTarget(device: HIDDevice | null): Promise<ReconnectTarget> {
+  const serial = device && deviceSerialNumber(device)?.toUpperCase() || null;
+  const ports = await usbPorts().catch(() => []);
+  const matching = ports.filter(port => device
+    ? port.identity === hidIdentity(device) && (!serial || port.serial === serial)
+    : port.identity === '03EB2FFB');
+  return { serial, port: matching.length === 1 ? matching[0].port : null };
+}
+
+async function matchingReconnectDevices(devices: HIDDevice[], target: ReconnectTarget, previous: HIDDevice | null): Promise<HIDDevice[]> {
+  const candidates = [...new Set(devices.filter(device => device !== previous && isBeefDevice(device)))];
+  if (target.serial) {
+    const matching = candidates.filter(device => deviceSerialNumber(device)?.toUpperCase() === target.serial);
+    if (matching.length) return matching.length === 1 ? matching : [];
+  }
+  if (!target.port) return [];
+  const ports = await usbPorts().catch(() => []);
+  return candidates.filter(device => {
+    const serial = deviceSerialNumber(device)?.toUpperCase();
+    if (serial && target.serial && serial !== target.serial) return false;
+    const matching = ports.filter(port => port.identity === hidIdentity(device) && (!serial || serial === port.serial));
+    return matching.length === 1 && matching[0].port === target.port &&
+      (!target.serial || matching[0].serial === target.serial);
+  });
+}
+
 export async function waitForReconnection(
   timeoutMs = 15000,
   expectedIdentity?: ReconnectIdentity,
-  previousDevice: HIDDevice | null = appState.device
+  previousDevice: HIDDevice | null = appState.device,
+  savedTarget?: ReconnectTarget
 ): Promise<void> {
+  const target = savedTarget ?? await captureReconnectTarget(previousDevice);
   await onDisconnect();
+  if (!target.serial && !target.port) {
+    throw new Error('再接続先を特定できません。「接続」から対象の基板を選んでください。');
+  }
   const expectedIdentities = expectedIdentity
     ? Array.isArray(expectedIdentity) ? expectedIdentity : [expectedIdentity]
     : undefined;
@@ -246,7 +302,7 @@ export async function waitForReconnection(
       continue;
     }
     lastAuthorizedCount = authorizedDevices.length;
-    let selectedDevice = await openVerifiedConfigDevice(authorizedDevices, expectedIdentities, previousDevice);
+    let selectedDevice = await openVerifiedConfigDevice(await matchingReconnectDevices(authorizedDevices, target, previousDevice), expectedIdentities, previousDevice);
     // Changing controller mode also changes VID/PID. Chromium may therefore
     // treat the restarted board as a new WebHID identity even though Electron's
     // device policy allows it. Retry discovery while USB enumeration settles;
@@ -254,14 +310,17 @@ export async function waitForReconnection(
     if (!selectedDevice && window.beefNative && Date.now() >= nextPermissionRequestAt) {
       permissionRequestAttempts++;
       try {
-        if (expectedIdentities?.length) {
+        if (window.beefNative.discoverHidDevices) {
+          const devices = await withTimeout(discoverNativeHid(1), 4500, 'HID authorization');
+          selectedDevice = await openVerifiedConfigDevice(await matchingReconnectDevices(devices, target, previousDevice), expectedIdentities, previousDevice);
+        } else if (expectedIdentities?.length) {
           const identity = expectedIdentities[(permissionRequestAttempts - 1) % expectedIdentities.length];
           await withTimeout(window.beefNative.authorizeHidIdentity(identity), 2500, 'HID authorization');
           selectedDevice = await openVerifiedConfigDevice(
-            await withTimeout(navigator.hid.getDevices(), 1500, 'HID discovery'), expectedIdentities, previousDevice);
+            await matchingReconnectDevices(await withTimeout(navigator.hid.getDevices(), 1500, 'HID discovery'), target, previousDevice), expectedIdentities, previousDevice);
         } else {
           selectedDevice = await openVerifiedConfigDevice(
-            await withTimeout(navigator.hid.requestDevice({ filters: beefHidFilters }), 2500, 'HID authorization'),
+            await matchingReconnectDevices(await withTimeout(navigator.hid.requestDevice({ filters: beefHidFilters }), 2500, 'HID authorization'), target, previousDevice),
             undefined, previousDevice);
         }
       } catch (err) {
@@ -299,9 +358,11 @@ export async function restartAndWaitForReconnection(
   const oldDevice = appState.device;
   if (!oldDevice) throw new Error('Device not connected');
 
+  const target = await captureReconnectTarget(oldDevice);
+  await prepareSettingsDisconnect();
   let sendError: unknown;
   try {
-    await sendCommand(Command.Restart);
+    await sendCommand(Command.Restart, true);
   } catch (err) {
     sendError = err;
     // A successful restart can tear down the USB interface before Chromium
@@ -313,7 +374,7 @@ export async function restartAndWaitForReconnection(
   // keep the old USB identity in that list briefly after re-enumeration. Do
   // not use presence of the old identity as a restart-failure signal.
   try {
-    await waitForReconnection(timeoutMs, expectedIdentity, oldDevice);
+    await waitForReconnection(timeoutMs, expectedIdentity, oldDevice, target);
   } catch (err) {
     throw new Error(`${err}${sendError ? `; restart command: ${sendError}` : ''}`);
   }
@@ -323,20 +384,53 @@ export async function detectAuthorizedDevice(): Promise<HIDDevice | null> {
   return openVerifiedConfigDevice(await navigator.hid.getDevices());
 }
 
-export async function detectDevice(): Promise<HIDDevice | null> {
-  const devices = await navigator.hid.requestDevice({
-    filters: beefHidFilters
+export type ChooseBoard = (devices: HIDDevice[]) => Promise<HIDDevice | null>;
+
+const serialNumbers = new WeakMap<HIDDevice, string>();
+
+export function deviceSerialNumber(device: HIDDevice): string | null {
+  return serialNumbers.get(device) ?? (device as HIDDevice & { serialNumber?: string }).serialNumber ?? null;
+}
+
+let discoveryQueue: Promise<unknown> = Promise.resolve();
+
+export function discoverNativeHid(usage: 1 | 2): Promise<HIDDevice[]> {
+  // The Electron host transfers the actual WebHID objects through the page.
+  // Serialize configuration and mode discovery so neither consumes the other's result.
+  const operation = discoveryQueue.then(async () => {
+    try {
+      await window.beefNative?.discoverHidDevices?.(usage);
+      return (window.beefDiscoveredBoards ?? []).map(({ device, serialNumber }) => {
+        if (serialNumber) serialNumbers.set(device, serialNumber);
+        return device;
+      });
+    } finally {
+      delete window.beefDiscoveredBoards;
+    }
   });
+  discoveryQueue = operation.catch(() => {});
+  return operation;
+}
 
-  if (devices.length === 0) {
-    return null;
-  }
-
-  const selectedDevice = await openVerifiedConfigDevice(devices);
-  if (!selectedDevice) {
-    throw new Error('No compatible BEEF BOARD configuration interface found');
-  }
-  return selectedDevice;
+export async function detectDevice(chooseBoard?: ChooseBoard, expectedSerial?: string, discoverModeBoards?: () => Promise<HIDDevice[]>): Promise<HIDDevice | null> {
+  const devices = window.beefNative?.discoverHidDevices
+    ? await discoverNativeHid(1)
+    : await navigator.hid.requestDevice({ filters: beefHidFilters });
+  const candidates = [...new Set(devices.filter(device => isBeefDevice(device) &&
+    (!expectedSerial || deviceSerialNumber(device)?.toUpperCase() === expectedSerial.toUpperCase())))];
+  const modeBoards = !expectedSerial && discoverModeBoards ? await discoverModeBoards() : [];
+  const serials = new Set(candidates.map(device => deviceSerialNumber(device)?.toUpperCase()).filter(Boolean));
+  const choices = [...candidates, ...modeBoards.filter(device => {
+    const serial = deviceSerialNumber(device)?.toUpperCase();
+    return !serial || !serials.has(serial);
+  })];
+  if (!choices.length) return null;
+  const candidate = choices.length === 1 ? choices[0] : await chooseBoard?.(choices);
+  if (!candidate || !choices.includes(candidate)) return null;
+  if (modeBoards.includes(candidate)) return candidate;
+  const selected = await openVerifiedConfigDevice([candidate]);
+  if (!selected) throw new Error('No compatible BEEF BOARD configuration interface found');
+  return selected;
 }
 
 export type FirmwareInfo = {
@@ -359,14 +453,14 @@ export async function readFirmwareInfo(): Promise<FirmwareInfo> {
   }
 }
 
-export async function sendCommand(command: Command): Promise<void> {
+export async function sendCommand(command: Command, settingsReady = false): Promise<void> {
   if (!appState.device) {
     throw new Error('Device not connected');
   }
 
   try {
     const device=appState.device;
-    await prepareSettingsDisconnect();
+    if (!settingsReady) await prepareSettingsDisconnect();
     if(device!==appState.device)throw new Error('Device changed before command');
     const commandData = new Uint8Array([command]);
     await withTimeout(device.sendFeatureReport(ReportId.Command, commandData), 1500, 'Command report');

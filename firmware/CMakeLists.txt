@@ -28,7 +28,7 @@ target_compile_definitions(beef_board_rp2354b PRIVATE
   PICO_RP2350A=0
   PICO_FLASH_SIZE_BYTES=2097152
   BEEF_FW_VERSION_MINOR=0
-  BEEF_FW_VERSION_PATCH=1
+  BEEF_FW_VERSION_PATCH=2
 )
 target_link_libraries(beef_board_rp2354b PRIVATE
   pico_stdlib
@@ -56,9 +56,9 @@ else()
 endif()
 pico_set_program_name(beef_board_rp2354b "Beef Board RP2354B")
 if(BEEF_DXOLLER_COMPAT)
-  pico_set_program_version(beef_board_rp2354b "DXOLLER V1.01")
+  pico_set_program_version(beef_board_rp2354b "DXOLLER V1.02")
 else()
-  pico_set_program_version(beef_board_rp2354b "V1.01")
+  pico_set_program_version(beef_board_rp2354b "V1.02")
 endif()
 pico_add_extra_outputs(beef_board_rp2354b)
 

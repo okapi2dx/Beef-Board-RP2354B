@@ -2,13 +2,29 @@
   import { onMount, onDestroy } from 'svelte';
   import { Button } from '$lib/components/ui/button';
   import * as Dialog from '$lib/components/ui/alert-dialog';
+  import { deviceSerialNumber } from '$lib/types/hid';
   import { tr } from '$lib/types/locale.svelte';
   import { usbLocation, discoverUsbMode, setUsbMode, waitForUsbMode, type UsbMode, type UsbModeStatus } from '$lib/types/usb-mode';
-  let { currentMode = $bindable<UsbMode | null>(null), switching = $bindable(false), onBeforeSwitch, onBeefboardReady }:
-    { currentMode?: UsbMode | null; switching?: boolean; onBeforeSwitch?: () => Promise<void>; onBeefboardReady?: (device: HIDDevice) => Promise<void> } = $props();
+  let { currentMode = $bindable<UsbMode | null>(null), currentDevice = $bindable<HIDDevice | null>(null), switching = $bindable(false), activeBoard = null, onBeforeSwitch, onBeefboardReady }:
+    { currentMode?: UsbMode | null; currentDevice?: HIDDevice | null; switching?: boolean; activeBoard?: HIDDevice | null; onBeforeSwitch?: () => Promise<void>; onBeefboardReady?: (device: HIDDevice) => Promise<void> } = $props();
   let device = $state<HIDDevice | null>(null);
   let info = $state<UsbModeStatus | null>(null);
   let selected = $state('0');
+  let targetSerial = $state<string | undefined>();
+  let observedBoard: HIDDevice | null = null;
+  let refreshAfterScan = false;
+  $effect(() => {
+    if (!activeBoard || activeBoard === observedBoard) return;
+    observedBoard = activeBoard;
+    const serial = deviceSerialNumber(activeBoard) || undefined;
+    if (serial && targetSerial?.toUpperCase() === serial.toUpperCase()) return;
+    targetSerial = serial;
+    info = null;
+    currentMode = null;
+    currentDevice = null;
+    if (scanning) refreshAfterScan = true;
+    else void refresh(true);
+  });
   let open = $state(false);
 
   let scanning = $state(false);
@@ -21,18 +37,31 @@
   async function refresh(permission = false) {
     if (!alive || switching || scanning) return;
     scanning = true;
+    const serial = targetSerial;
+    const board = observedBoard;
     try {
-      const allow = permission || (!!window.beefNative?.authorizeUsbMode && Date.now() >= nextGrant);
+      const allow = permission || (!!(window.beefNative?.discoverHidDevices || window.beefNative?.authorizeUsbMode) && Date.now() >= nextGrant);
       if (allow) nextGrant = Date.now() + 5000;
-      const found = await discoverUsbMode(allow);
+      const found = await discoverUsbMode(allow, false, serial);
       if (!alive) { if (found?.device.opened) await found.device.close().catch(() => {}); return; }
+      if (serial !== targetSerial || board !== observedBoard) return;
       if (device && device !== found?.device && device.opened) await device.close().catch(() => {});
       device = found?.device ?? null; info = found?.info ?? null; currentMode = info?.current ?? null;
+      currentDevice = found?.device ?? null;
       if ((!open || !checked) && info) selected = String(info.current);
       if (info?.status === 2) message = tr('起動モードの保存に失敗しました。再試行してください。', 'Saving the boot mode failed. Please retry.');
     } catch (error) {
-      if (alive) { info = null; currentMode = null; if (open) message = String(error); }
-    } finally { if (alive) { scanning = false; checked = true; } }
+      if (alive && serial === targetSerial && board === observedBoard) { info = null; currentMode = null; currentDevice = null; if (open) message = String(error); }
+    } finally {
+      if (alive) {
+        scanning = false;
+        checked = true;
+        if (refreshAfterScan) {
+          refreshAfterScan = false;
+          void refresh(true);
+        }
+      }
+    }
   }
   function opened(next: boolean) {
     if (!next) return;
@@ -43,26 +72,33 @@
     if (!device || !info || switching) return;
     const target = Number(selected) as UsbMode;
     const old = device;
+    const serial = targetSerial || deviceSerialNumber(old) || undefined;
+    const board = observedBoard;
     switching = true; message = tr('切り替えています…', 'Switching…');
     try {
       const location = await usbLocation(old);
       if (!alive) return;
+      if (observedBoard !== board || (serial && deviceSerialNumber(old)?.toUpperCase() !== serial.toUpperCase())) {
+        throw new Error(tr('接続先が変わりました。基板を選び直してください。', 'The selected board changed. Select the board again.'));
+      }
+      targetSerial = serial;
       if (target !== info.current) await onBeforeSwitch?.();
       await setUsbMode(old, target);
-      const found = await waitForUsbMode(target, location, abort.signal);
+      const found = await waitForUsbMode(target, location, abort.signal, undefined, serial);
       if (!alive) return;
       if (old !== found.device && old.opened) await old.close().catch(() => {});
       device = found.device; info = found.info; currentMode = info.current;
+      currentDevice = found.device;
       if (target === 0) await onBeefboardReady?.(found.device);
       if (alive) { message = ''; open = false; }
     } catch (error) {
       if (alive) message = String(error);
-    } finally { if (alive) switching = false; }
+    } finally { if (alive) { switching = false; if (open) void refresh(true); } }
   }
   onMount(() => {
-    void refresh(!!window.beefNative?.authorizeUsbMode);
+    void refresh(!!(window.beefNative?.discoverHidDevices || window.beefNative?.authorizeUsbMode));
     const timer = setInterval(() => { if (!open) void refresh(); }, 1000);
-    const changed = () => { if (!switching) void refresh(!!window.beefNative?.authorizeUsbMode); };
+    const changed = () => { if (!switching) void refresh(!!(window.beefNative?.discoverHidDevices || window.beefNative?.authorizeUsbMode)); };
     navigator.hid.addEventListener('connect', changed);
     navigator.hid.addEventListener('disconnect', changed);
     return () => { clearInterval(timer); navigator.hid.removeEventListener('connect', changed); navigator.hid.removeEventListener('disconnect', changed); };
@@ -81,6 +117,9 @@
       <Dialog.Description>{tr('選択したモードは次回接続にも引き継がれます。各モードの設定は独立しています。DXOLLERモードの設定は、DXOLLER Options V4.9から行ってください。', 'Your choice persists after reconnecting USB. Each mode keeps its own settings. Configure DXOLLER mode in DXOLLER Options V4.9.')}</Dialog.Description>
     </Dialog.Header>
     {#if info}
+      {#if device && deviceSerialNumber(device)}
+        <div class="text-sm">{tr('対象のシリアル番号', 'Target serial number')} <strong>{deviceSerialNumber(device)}</strong></div>
+      {/if}
       <div class="text-sm">{tr('現在のモード', 'Current mode')}: <strong>{label(info.current)}</strong></div>
       <div class="mode-field">
         <label for="usb-personality">{tr('切替先', 'Switch to')}</label>

@@ -1,5 +1,5 @@
 import { DfuDevice } from "$lib/types/dfu";
-import { at90ReconnectIdentities, detectDevice, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } from "$lib/types/hid";
+import { at90ReconnectIdentities, captureReconnectTarget, detectDevice, isBeefDevice, prepareSettingsDisconnect, type ChooseBoard, type ReconnectTarget, readBoardInfo, waitForReconnection } from "$lib/types/hid";
 import type { BoardInfo } from "$lib/types/board";
 
 class AppState {
@@ -9,6 +9,7 @@ class AppState {
   error = $state<string | undefined>();
   connecting = $state(false);
   dfuReconnectAvailable = $state(false);
+  dfuTarget = $state.raw<ReconnectTarget | null>(null);
 }
 
 export const appState = new AppState();
@@ -46,20 +47,55 @@ async function finishConnection(device: HIDDevice | null): Promise<void> {
   if (appState.device !== device) return;
   appState.boardInfo = boardInfo;
   appState.dfuReconnectAvailable = false;
+  appState.dfuTarget = null;
   appState.error = undefined;
 }
 
-export async function connectDevice(): Promise<void> {
+export async function connectDevice(
+  chooseBoard?: ChooseBoard,
+  expectedSerial?: string,
+  modeSelection?: { discover: () => Promise<HIDDevice[]>; verify: (device: HIDDevice) => Promise<void>; select: (device: HIDDevice) => void }
+): Promise<void> {
   if (appState.connecting) return;
   appState.connecting = true;
+  appState.error = undefined;
+  const previous = appState.device;
+  let selected: HIDDevice | null = null;
   try {
-    await finishConnection(await detectDevice());
+    selected = await detectDevice(chooseBoard, expectedSerial, modeSelection?.discover);
+    if (!selected) return;
+    const modeOnly = modeSelection && !isBeefDevice(selected);
+    if (previous && appState.device === previous) await prepareSettingsDisconnect();
+    if (modeOnly) await modeSelection.verify(selected);
+    if (previous && appState.device === previous) {
+      await onDisconnect();
+      if (selected === previous) await selected.open();
+      if (modeOnly) await modeSelection.verify(selected);
+    }
+    if (modeOnly) {
+      modeSelection.select(selected);
+    } else {
+      await finishConnection(selected);
+    }
   } catch (err) {
-    await onDisconnect();
+    if (selected && appState.device === selected) await onDisconnect();
+    else if (selected && selected !== previous) await closeDeviceBestEffort(selected);
     appState.error = `Error communicating with device: ${err}`;
   } finally {
     appState.connecting = false;
   }
+}
+
+export async function getDfuReconnectTarget(requireUniqueBootloader = false): Promise<ReconnectTarget> {
+  const bootloader = await captureReconnectTarget(null);
+  const saved = appState.dfuTarget;
+  if (window.beefNative?.usbLocation && requireUniqueBootloader && !bootloader.port) {
+    throw new Error('書き込みモードの基板を1台だけ接続してください。');
+  }
+  if (saved?.port && bootloader.port && saved.port !== bootloader.port) {
+    throw new Error('書き込みモードの基板が選択したUSBポートと一致しません。');
+  }
+  return { serial: saved?.serial ?? null, port: saved?.port ?? bootloader.port };
 }
 
 export async function reconnectDfuDevice(): Promise<void> {
@@ -71,41 +107,36 @@ export async function reconnectDfuDevice(): Promise<void> {
   let nativeExitCode: number | null = null;
 
   try {
+    const target = await getDfuReconnectTarget(true);
     // Prefer WebUSB while the reconnect click still carries a user gesture.
     // This works when the Atmel DFU interface is bound to WinUSB.
+    let startedWithWebUsb = false;
     try {
       const dfu = await DfuDevice.connect();
       if (dfu) {
         await dfu.startApplication();
-        await waitForReconnection(20000, at90ReconnectIdentities);
-        appState.dfuReconnectAvailable = false;
-        return;
+        startedWithWebUsb = true;
       }
     } catch (err) {
       webUsbError = err;
     }
 
+    if (startedWithWebUsb) {
+      appState.dfuReconnectAvailable = false;
+      await waitForReconnection(20000, at90ReconnectIdentities, null, target);
+      appState.dfuTarget = null;
+      return;
+    }
+
     // Fall back to the bundled patched AVRDUDE. This covers the legacy
     // beef-tool/libusb driver path that Chromium cannot claim through WebUSB.
     if (window.beefNative) {
-      const result = await window.beefNative.restartDfu();
+      const result = await window.beefNative.restartDfu(target.port);
       nativeExitCode = result.exitCode;
-      if (result.success) {
-        await waitForReconnection(20000, at90ReconnectIdentities);
-        appState.dfuReconnectAvailable = false;
-        return;
-      }
-
-      // START_APP intentionally disconnects USB immediately. Some AVRDUDE/
-      // driver combinations can therefore return a non-zero exit code even
-      // though the controller already reached normal HID mode.
-      try {
-        await waitForReconnection(6000, at90ReconnectIdentities);
-        appState.dfuReconnectAvailable = false;
-        return;
-      } catch {
-        // Neither DFU path produced a reconnect; report the useful details.
-      }
+      await waitForReconnection(20000, at90ReconnectIdentities, null, target);
+      appState.dfuReconnectAvailable = false;
+      appState.dfuTarget = null;
+      return;
     }
 
     const webUsbDetail = webUsbError ? `; WebUSB: ${webUsbError}` : '';
@@ -113,25 +144,6 @@ export async function reconnectDfuDevice(): Promise<void> {
       ? `; AVRDUDE終了コード: ${nativeExitCode ?? 'unknown'}`
       : '';
     throw new Error(`DFUデバイスを通常モードへ切り替えられませんでした${webUsbDetail}${nativeDetail}`);
-  } catch (err) {
-    await onDisconnect();
-    appState.error = `Error communicating with device: ${err}`;
-  } finally {
-    appState.connecting = false;
-  }
-}
-
-export async function reconnectDevice(): Promise<void> {
-  if (appState.connecting) return;
-  if (!appState.device) {
-    await connectDevice();
-    return;
-  }
-
-  appState.connecting = true;
-  appState.error = undefined;
-  try {
-    await restartAndWaitForReconnection(20000);
   } catch (err) {
     await onDisconnect();
     appState.error = `Error communicating with device: ${err}`;

@@ -51,6 +51,7 @@ if (window.top === window && location.origin === 'https://beefboard-configurator
       this.vendorId = info.vendorId;
       this.productId = info.productId;
       this.productName = info.productName;
+      this.serialNumber = info.serialNumber;
       this.opened = false;
       this.connected = true;
       this.hasInput = info.inputLength > 0;
@@ -154,8 +155,8 @@ if (window.top === window && location.origin === 'https://beefboard-configurator
     getWindowVisibility: () => call('visible'),
     onWindowVisibility: callback => subscribe('visibility', callback),
     selectFirmware: () => call('select', {}, 0x7fffffff),
-    flashFirmware: () => call('flash', {}, 125000),
-    restartDfu: () => call('restart', {}, 65000),
+    flashFirmware: port => call('flash', { Port: port }, 140000),
+    restartDfu: port => call('restart', { Port: port }, 72000),
     usbLocation: () => call('usbLocation', {}, 10000),
     authorizeUsbMode: async () => (await hid.requestDevice({ filters: [{ usagePage: 0xffeb, usage: 2 }] })).length,
     authorizeHidIdentity: async identity => (await hid.requestDevice({ filters: [{ ...identity, usagePage: 0xffeb, usage: 1 }] })).length,

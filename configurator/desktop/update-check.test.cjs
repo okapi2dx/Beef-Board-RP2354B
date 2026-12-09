@@ -48,9 +48,10 @@ test('update result uses the running app version', async () => {
 const { checkForFirmwareUpdate } = require('./update-check.cjs');
 const releaseUrl = 'https://github.com/okapi2dx/Beef-Board-RP2354B/releases/tag/V2.00';
 function firmwareFetch(versions = {rp2354b: '1.1.0', at90: '1.0.0'}, options = {}) {
-  const names = {rp2354b: 'Beef-Board-RP2354B.uf2', at90: 'Beef-Board-AT90USB1286.hex'};
+  const names = options.names || {rp2354b: 'Beef-Board-RP2354B.uf2', at90: 'Beef-Board-AT90USB1286.hex'};
   const assets = Object.values(names).filter(n => n !== options.missing).map(name => ({name, state:'uploaded'}));
-  if (!options.noManifest) assets.push({name:'firmware-versions.json',browser_download_url:options.url || 'https://github.com/okapi2dx/Beef-Board-RP2354B/releases/download/V2.00/firmware-versions.json'});
+  const manifestName = options.manifest || 'firmware-versions.json';
+  if (!options.noManifest) assets.push({name:manifestName,browser_download_url:options.url || 'https://github.com/okapi2dx/Beef-Board-RP2354B/releases/download/V2.00/' + manifestName});
   return async url => ({ok:true,json:async()=>url===RELEASE_API ? {tag_name:'V2.00',html_url:releaseUrl,assets} : {schemaVersion:1,firmwares:Object.fromEntries(Object.entries(versions).map(([board,version])=>[board,{version,asset:names[board]}]))}});
 }
 test('firmware versions are independent of application tag and board', async () => {
@@ -69,4 +70,13 @@ test('firmware metadata rejects unexpected URLs, unsupported boards and invalid 
   await assert.rejects(checkForFirmwareUpdate(firmwareFetch(undefined,{url:'https://example.com/firmware.json'}),'rp2354b','1.0.0'));
   await assert.rejects(checkForFirmwareUpdate(firmwareFetch(), 'unknown','1.0.0'));
   await assert.rejects(checkForFirmwareUpdate(firmwareFetch({rp2354b:'invalid'}),'rp2354b','1.0.0'));
+});
+
+test('finds versioned metadata and firmware without an unversioned copy', async () => {
+  const names = {rp2354b:'Beef-Board-RP2354B-V2.00.uf2',at90:'Beef-Board-AT90USB1286-V2.00.hex'};
+  const fetchRelease = firmwareFetch({rp2354b:'1.1.0',at90:'1.1.0'},{names,manifest:'firmware-versions-V2.00.json'});
+  for (const board of ['at90','rp2354b']) {
+    assert.equal((await checkForFirmwareUpdate(fetchRelease,board,'1.0.0')).updateAvailable,true);
+  }
+  await assert.rejects(checkForFirmwareUpdate(firmwareFetch(undefined,{names:{...names,at90:'other-V2.00.hex'}}),'at90','1.0.0'));
 });

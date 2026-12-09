@@ -4,6 +4,7 @@
 
 #define BEEF_CONFIG_SIZE 139u
 #define BEEF_DIAGNOSTICS_SIZE 60u
+#define BEEF_DIAGNOSTICS_EDGE_SEQUENCE_OFFSET 40u
 #define BEEF_CHATTER_COUNTS_SIZE 28u
 
 #define BEEF_HID_INSTANCE_GAMEPAD  0u
@@ -46,5 +47,6 @@ void beef_protocol_init(void);
 void beef_protocol_task(void);
 uint16_t beef_protocol_get_report(uint8_t report_id, uint8_t *buffer, uint16_t reqlen);
 void beef_protocol_set_report(uint8_t report_id, uint8_t const *buffer, uint16_t size);
+uint16_t beef_protocol_sent_edge_sequence(void);
 void beef_protocol_set_diagnostics(uint8_t const data[BEEF_DIAGNOSTICS_SIZE]);
 void beef_protocol_set_chatter_counts(uint8_t const data[BEEF_CHATTER_COUNTS_SIZE]);

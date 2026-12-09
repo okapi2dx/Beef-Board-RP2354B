@@ -225,22 +225,7 @@ static void encoder_irq(uint gpio, uint32_t events) {
 }
 
 static void input_gpio_irq(uint gpio, uint32_t events) {
-  if (gpio == 20u || gpio == 21u) {
-    encoder_irq(gpio, events);
-    return;
-  }
-  for (unsigned i = 0; i < BUTTON_COUNT; ++i) {
-    if (gpio == button_inputs[i]) {
-      bool const pressed = !gpio_get(gpio);
-      uint32_t const now_us = time_us_32();
-      beef_button_debouncer_edge(&button_debouncer, i, pressed,
-                                  now_us, button_press_debounce_100us[i],
-                                  button_release_debounce_100us[i]);
-      beef_button_chatter_edge(&button_chatter, i, pressed, now_us,
-          button_press_debounce_100us[i], button_release_debounce_100us[i]);
-      return;
-    }
-  }
+  if (gpio == 20u || gpio == 21u) encoder_irq(gpio, events);
 }
 
 static bool led_pwm_tick(repeating_timer_t *timer) {
@@ -250,6 +235,29 @@ static bool led_pwm_tick(repeating_timer_t *timer) {
   led_pwm_phase = phase;
   for (uint32_t i = 0; i < BUTTON_COUNT; ++i)
     gpio_put(button_leds[i], phase < led_pwm_duty[i]);
+  return true;
+}
+static uint16_t sample_raw_buttons(void);
+typedef struct { uint16_t bits; uint32_t time_us; } button_sample_t;
+static volatile button_sample_t button_queue[BEEF_BUTTON_QUEUE_SLOTS];
+static volatile uint8_t button_head, button_tail;
+static uint16_t button_last;
+static volatile uint32_t dropped_samples;
+static repeating_timer_t button_timer;
+static bool button_timer_tick(repeating_timer_t *timer) {
+  (void)timer;
+  uint16_t const bits = sample_raw_buttons();
+  if (bits != button_last) {
+    uint8_t const next = (button_head + 1u) & (BEEF_BUTTON_QUEUE_SLOTS - 1u);
+    if (next == button_tail) {
+      button_tail = (button_tail + 1u) & (BEEF_BUTTON_QUEUE_SLOTS - 1u);
+      ++dropped_samples;
+    }
+    button_queue[button_head].bits = bits;
+    button_queue[button_head].time_us = time_us_32();
+    button_head = next;
+    button_last = bits;
+  }
   return true;
 }
 static void controller_hardware_init(void) {
@@ -292,6 +300,14 @@ static uint16_t sample_raw_buttons(void) {
 static void refresh_button_debounce(void) {
   uint8_t const *cfg = beef_config_store_data();
   uint32_t const irq = save_and_disable_interrupts();
+  uint32_t now = time_us_32();
+  bool const sample_due = button_tail != button_head;
+  uint16_t raw = button_debouncer.raw;
+  if (sample_due) {
+    raw = button_queue[button_tail].bits;
+    now = button_queue[button_tail].time_us;
+    button_tail = (button_tail + 1u) & (BEEF_BUTTON_QUEUE_SLOTS - 1u);
+  }
   for (unsigned i = 0; i < BUTTON_COUNT; ++i) {
     uint16_t const press_window = i < 7u ? cfg[48u + i] : (uint16_t)cfg[CFG_IIDX_BUTTONS_DEBOUNCE] * 10u;
     uint16_t const release_window = i < 7u ? cfg[64u + i] : (uint16_t)cfg[CFG_IIDX_BUTTONS_DEBOUNCE] * 10u;
@@ -307,7 +323,13 @@ static void refresh_button_debounce(void) {
       if (button_debouncer.raw & bit) button_debouncer.accepted |= bit;
       else button_debouncer.accepted &= (uint16_t)~bit;
     }
-    beef_button_debouncer_tick_button(&button_debouncer, i, time_us_32());
+    if (sample_due) {
+      bool const pressed = (raw & (1u << i)) != 0;
+      beef_record_raw_edge(&button_chatter, i, pressed, now);
+      beef_button_debouncer_edge(&button_debouncer, i, pressed, now, press_window, release_window);
+    } else {
+      beef_button_debouncer_tick_button(&button_debouncer, i, now);
+    }
   }
   stable_buttons = button_debouncer.accepted;
   restore_interrupts(irq);
@@ -430,7 +452,6 @@ static void update_diagnostics(void) {
     if (turntable.output.direction < 0) diagnostics.buttons |= 1u << 11;
     if (turntable.output.direction > 0) diagnostics.buttons |= 1u << 12;
   }
-  diagnostics.raw_buttons = button_debouncer.raw;
   diagnostics.sensor_ab =
       (gpio_get(21) ? 1u : 0u) |
       (gpio_get(20) ? 2u : 0u);
@@ -445,13 +466,17 @@ static void update_diagnostics(void) {
     diagnostics.led_levels[i] = led_pwm_duty[i];
   }
   uint32_t const irq = save_and_disable_interrupts();
-  for (uint32_t i = 0; i < 7u; ++i) {
-    diagnostics.chatter_edges[i] = button_chatter.close_edges[i];
-    chatter_counts.edges[i] = button_chatter.edge_count[i];
-    chatter_counts.detected[i] = button_chatter.close_edges[i];
-  }
-  diagnostics.edge_sequence = button_chatter.event_sequence;
-  memcpy(diagnostics.edge_events, button_chatter.events, sizeof(diagnostics.edge_events));
+  uint16_t raw_buttons;
+  diagnostics.edge_sequence = beef_button_chatter_report(
+      &button_chatter, beef_protocol_sent_edge_sequence(), &raw_buttons,
+      diagnostics.edge_events);
+  uint32_t const loss_count = dropped_samples;
+  // Use the reserved diagnostic words for a version marker and 32-bit loss count.
+  diagnostics.chatter_edges[3] = 0x4242u;
+  diagnostics.chatter_edges[4] = 0x0102u;
+  diagnostics.chatter_edges[5] = (uint16_t)loss_count;
+  diagnostics.chatter_edges[6] = (uint16_t)(loss_count >> 16);
+  diagnostics.raw_buttons = raw_buttons | (uint16_t)((loss_count & 31u) << 11);
   restore_interrupts(irq);
 
   beef_protocol_set_diagnostics((uint8_t const *)&diagnostics);
@@ -574,6 +599,10 @@ int main(void) {
   uint32_t const setup_irq = save_and_disable_interrupts();
   stable_buttons = sample_raw_buttons();
   beef_button_debouncer_init(&button_debouncer, stable_buttons);
+  button_last = stable_buttons;
+  if (!add_repeating_timer_us(-100, button_timer_tick, NULL, &button_timer)) {
+    panic("button timer unavailable");
+  }
   beef_button_chatter_init(&button_chatter, stable_buttons);
   uint8_t const *cfg = beef_config_store_data();
   for (unsigned i = 0; i < BUTTON_COUNT; ++i) {
@@ -581,20 +610,6 @@ int main(void) {
     button_release_debounce_100us[i] = i < 7u ? cfg[64u + i] : (uint16_t)cfg[CFG_IIDX_BUTTONS_DEBOUNCE] * 10u;
   }
   reported_buttons = stable_buttons;
-  for (unsigned i = 0; i < BUTTON_COUNT; ++i)
-    gpio_set_irq_enabled(button_inputs[i], GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL, true);
-  // Capture a change that happened between the initial read and IRQ enable.
-  uint16_t const initial_buttons = sample_raw_buttons();
-  for (unsigned i = 0; i < BUTTON_COUNT; ++i)
-    beef_button_chatter_edge(&button_chatter, i,
-                             (initial_buttons & (1u << i)) != 0,
-                             time_us_32(), button_press_debounce_100us[i],
-                             button_release_debounce_100us[i]);
-  for (unsigned i = 0; i < BUTTON_COUNT; ++i)
-    beef_button_debouncer_edge(&button_debouncer, i,
-                               (initial_buttons & (1u << i)) != 0,
-                               time_us_32(), button_press_debounce_100us[i],
-                               button_release_debounce_100us[i]);
   stable_buttons = button_debouncer.accepted;
   reported_buttons = stable_buttons;
   restore_interrupts(setup_irq);

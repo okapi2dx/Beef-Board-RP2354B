@@ -9,6 +9,9 @@
 // This never changes controller input state.
 #define BEEF_CHATTER_BUTTONS 11u
 #define BEEF_CHATTER_EVENT_COUNT 6u
+#define BEEF_CHATTER_HISTORY_COUNT 128u
+// One slot is reserved to distinguish an empty input queue from a full one.
+#define BEEF_BUTTON_QUEUE_SLOTS 64u
 #define BEEF_CHATTER_OBSERVATION_US 16000u
 
 typedef struct {
@@ -23,7 +26,8 @@ typedef struct {
   // Each ring entry is [button/state, elapsed 100us low, elapsed high].
   // Low 14 bits: interval (10000 means >999.9 ms). Bit 14 marks a
   // firmware decision; bit 15 is that decision. No report size change.
-  uint8_t events[BEEF_CHATTER_EVENT_COUNT * 3u];
+  uint8_t events[BEEF_CHATTER_HISTORY_COUNT * 3u];
+  uint8_t history_count;
 } beef_button_chatter_t;
 
 static inline void beef_button_chatter_init(beef_button_chatter_t *state,
@@ -38,7 +42,7 @@ static inline void beef_button_chatter_init(beef_button_chatter_t *state,
   }
   for (unsigned i = 0; i < 7u; ++i) state->edge_count[i] = 0;
   state->event_sequence = 0;
-  for (unsigned i = 0; i < BEEF_CHATTER_EVENT_COUNT * 3u; ++i) state->events[i] = 0xffu;
+  state->history_count = 0;
 }
 
 static inline void beef_button_chatter_edge(beef_button_chatter_t *state,
@@ -67,7 +71,8 @@ static inline void beef_button_chatter_edge(beef_button_chatter_t *state,
       (uint32_t)(now_us - state->phase_start_us[button]) <
           (uint32_t)threshold_100us * 100u;
   if (detected) ++state->close_edges[button];
-  unsigned const slot = (state->event_sequence % BEEF_CHATTER_EVENT_COUNT) * 3u;
+  unsigned const slot = (state->event_sequence % BEEF_CHATTER_HISTORY_COUNT) * 3u;
+  if (state->history_count < BEEF_CHATTER_HISTORY_COUNT) ++state->history_count;
   uint32_t const units = elapsed_us / 100u;
   uint16_t const interval = units > 9999u ? 10000u : (uint16_t)units;
   state->events[slot] = (uint8_t)((pressed ? 0x80u : 0u) |
@@ -92,4 +97,58 @@ static inline void beef_button_chatter_sample(beef_button_chatter_t *state,
     if (changed & (1u << i))
       beef_button_chatter_edge(state, i, raw & (1u << i), now_us,
           press_threshold_100us[i], release_threshold_100us[i]);
+}
+
+
+// Interval flag 10 denotes a raw edge. The host reconstructs the diagnostic phase.
+static inline void beef_record_raw_edge(beef_button_chatter_t *state,
+                                       unsigned button, int pressed, uint32_t now_us) {
+  uint16_t const bit = (uint16_t)(1u << button);
+  if (((state->raw & bit) != 0) == (pressed != 0)) return;
+  uint32_t const elapsed_us = now_us - state->last_edge_us[button];
+  // Preserve exact intervals throughout the 16 ms diagnostic phase.
+  int const precise = elapsed_us < BEEF_CHATTER_OBSERVATION_US;
+  uint32_t const units = precise ? elapsed_us : elapsed_us / 100u;
+  uint16_t const interval = (units > 9999u ? 10000u : (uint16_t)units) | 0x8000u;
+  ++state->event_sequence;
+  unsigned const slot = (state->event_sequence % BEEF_CHATTER_HISTORY_COUNT) * 3u;
+  if (state->history_count < BEEF_CHATTER_HISTORY_COUNT) ++state->history_count;
+  state->events[slot] = (uint8_t)((pressed ? 0x80u : 0u) | (precise ? 0x10u : 0u) | button);
+  state->events[slot + 1u] = (uint8_t)interval;
+  state->events[slot + 2u] = (uint8_t)(interval >> 8);
+  state->last_edge_us[button] = now_us;
+  state->raw ^= bit;
+}
+
+// Fit buffered edges into the existing six-entry USB report. Keep each report's
+// raw button state at the last edge it carries, even while draining a burst.
+static inline uint16_t beef_button_chatter_report(const beef_button_chatter_t *state,
+                                                  uint16_t sent, uint16_t *raw,
+                                                  uint8_t *events) {
+  unsigned pending = (uint16_t)(state->event_sequence - sent);
+  unsigned skipped = pending > state->history_count ? pending - state->history_count : 0;
+  uint16_t start = (uint16_t)(sent + skipped);
+  pending -= skipped;
+  unsigned count = pending > BEEF_CHATTER_EVENT_COUNT ? BEEF_CHATTER_EVENT_COUNT : pending;
+  // With six wire slots, a packet crossing sequence wrap may alias older slots.
+  if (start != UINT16_MAX && count > UINT16_MAX - (unsigned)start)
+    count = UINT16_MAX - (unsigned)start;
+  uint16_t end = (uint16_t)(start + count);
+  unsigned newer = pending - count;
+  *raw = state->raw;
+  for (unsigned i = 0; i < newer; ++i) {
+    uint16_t sequence = (uint16_t)(state->event_sequence - i);
+    uint8_t code = state->events[(sequence % BEEF_CHATTER_HISTORY_COUNT) * 3u];
+    *raw ^= (uint16_t)(1u << (code & 0x0fu));
+  }
+
+  unsigned available = state->history_count - newer;
+  unsigned entries = available > BEEF_CHATTER_EVENT_COUNT ? BEEF_CHATTER_EVENT_COUNT : available;
+  for (unsigned i = entries; i > 0; --i) {
+    uint16_t sequence = (uint16_t)(end - (i - 1u));
+    unsigned source = (sequence % BEEF_CHATTER_HISTORY_COUNT) * 3u;
+    unsigned dest = (sequence % BEEF_CHATTER_EVENT_COUNT) * 3u;
+    for (unsigned j = 0; j < 3; ++j) events[dest + j] = state->events[source + j];
+  }
+  return end;
 }

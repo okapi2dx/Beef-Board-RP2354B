@@ -36,7 +36,7 @@ int main() {
   request(0x16,4);packet[4]=0;exchange();assert(reply[0]==54 && reply[1]==0x16 && reply[4]==0 && reply[16]==0);
   request(0x16,4);packet[4]=1;exchange();assert(reply[4]==16 && reply[6]==16 && reply[10]==255 && reply[12]==255 && reply[16]==100);
   request(0x16,4);packet[4]=2;exchange();assert(reply[1]==5);
-  request(0x0d,2);exchange();assert(reply[1]==0x0d && !memcmp(reply+3,"Beefboard-AVR-V1.01",18));
+  request(0x0d,2);exchange();assert(reply[1]==0x0d && !memcmp(reply+3,"Beefboard-AVR-V1.02",18));
   for(unsigned mode=0;mode<6;++mode) {
     request(0x0f,4);packet[4]=mode;exchange();assert(reply[0]==54 && reply[4]==mode && reply[11]==200);
     request(0x10,4);packet[4]=mode;exchange();assert(reply[0]==29 && reply[4]==mode);

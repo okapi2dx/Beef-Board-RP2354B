@@ -20,10 +20,12 @@ public:
     }
   }
 
-  void update_milli(int8_t direction, uint16_t milli) {
-    int32_t next = int32_t(milli_position) + int32_t(direction) * milli;
-    if (next < 0) next += 256000;
-    if (next >= 256000) next -= 256000;
+  void update_milli(int32_t steps, uint16_t milli) {
+    constexpr int32_t period = 256000;
+    // Encoder capture drains at most 32767 signed steps per poll.
+    int32_t next = int32_t(milli_position) + steps * milli;
+    if (next <= -period || next >= period) next %= period;
+    if (next < 0) next += period;
     milli_position = next;
     milli_active = true;
   }

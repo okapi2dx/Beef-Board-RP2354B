@@ -1,6 +1,6 @@
 {
   "name": "beef-board-desktop",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Windows desktop configurator for Beef Board",
   "author": "Beef Board contributors",
   "license": "GPL-3.0-only",
@@ -45,7 +45,7 @@
       "signAndEditExecutable": false
     },
     "portable": {
-      "artifactName": "Beef-Board-Configurator-V1.01.exe",
+      "artifactName": "Beef-Board-Configurator-V1.02.exe",
       "unpackDirName": false
     },
     "extraResources": [

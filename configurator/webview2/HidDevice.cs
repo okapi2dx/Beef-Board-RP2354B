@@ -15,6 +15,12 @@ sealed class HidDevice : IDisposable
 
     [DllImport("hid.dll")] static extern void HidD_GetHidGuid(out Guid guid);
     [DllImport("hid.dll")] static extern bool HidD_GetAttributes(SafeFileHandle handle, ref Attributes attributes);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    static extern int CM_Locate_DevNode(out uint node, string instance, int flags);
+    [DllImport("cfgmgr32.dll")]
+    static extern int CM_Get_Parent(out uint parent, uint node, int flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    static extern int CM_Get_Device_ID(uint node, StringBuilder instance, int size, int flags);
     [DllImport("hid.dll")] static extern bool HidD_GetProductString(SafeFileHandle handle, byte[] value, int size);
     [DllImport("hid.dll")] static extern bool HidD_GetPreparsedData(SafeFileHandle handle, out IntPtr data);
     [DllImport("hid.dll")] static extern bool HidD_FreePreparsedData(IntPtr data);
@@ -31,6 +37,7 @@ sealed class HidDevice : IDisposable
     public ushort VendorId { get; private set; }
     public ushort ProductId { get; private set; }
     public string ProductName { get; private set; }
+    public string SerialNumber { get; private set; }
     public ushort Usage { get; private set; }
     public ushort UsagePage { get { return 0xffeb; } }
     public int InputLength { get; private set; }
@@ -61,6 +68,28 @@ sealed class HidDevice : IDisposable
         throw new IOException("USBデバイスを列挙できませんでした。");
     }
 
+    static string PhysicalUsbSerial(string path, Attributes attributes)
+    {
+        // Locate the USB parent of the HID interface and read its serial-based instance ID.
+        int start = path.IndexOf("hid#", StringComparison.OrdinalIgnoreCase);
+        int end = path.LastIndexOf("#{", StringComparison.Ordinal);
+        if (start < 0 || end <= start) return null;
+        string instance = path.Substring(start, end - start).Replace('#', '\\');
+        uint node;
+        if (CM_Locate_DevNode(out node, instance, 0) != 0) return null;
+        string prefix = String.Format(@"USB\VID_{0:X4}&PID_{1:X4}\", attributes.Vendor, attributes.Product);
+        var buffer = new StringBuilder(256);
+        for (int depth = 0; depth < 4 && CM_Get_Parent(out node, node, 0) == 0; depth++)
+        {
+            if (CM_Get_Device_ID(node, buffer, buffer.Capacity, 0) != 0) return null;
+            string id = buffer.ToString();
+            if (!id.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            string serial = id.Substring(prefix.Length);
+            return serial.Length > 0 && !serial.Contains("&") ? serial : null;
+        }
+        return null;
+    }
+
     public static HidDevice Probe(string path)
     {
         string id = path.ToLowerInvariant();
@@ -83,6 +112,7 @@ sealed class HidDevice : IDisposable
                 var name = new byte[256];
                 if (!HidD_GetProductString(handle, name, name.Length)) return null;
                 return new HidDevice {
+                    SerialNumber = PhysicalUsbSerial(path, attributes),
                     Path = path, VendorId = attributes.Vendor, ProductId = attributes.Product,
                     ProductName = Encoding.Unicode.GetString(name).TrimEnd('\0'), Usage = caps[0],
                     InputLength = caps[2], FeatureLength = caps[4], Features = features, Inputs = Sizes(data, 0, caps[24])

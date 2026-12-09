@@ -73,6 +73,13 @@ function extractFirmwareInfo(text) {
   return { commitHash: null, version: null };
 }
 
+function matchesDfuPort(rows, expectedPort) {
+  if (typeof expectedPort !== 'string' || !expectedPort) return false;
+  const devices = rows.trim().split(/\r?\n/).map(row => row.trim()).filter(row => /^03EB2FFB:/i.test(row));
+  const match = devices.length === 1 && /^03EB2FFB:([^:]+):[^:]+$/i.exec(devices[0]);
+  return Boolean(match && match[1].toUpperCase() === expectedPort.toUpperCase());
+}
+
 const DEFAULT_PROCESS_TIMEOUT_MS = 60000;
 
 function runProcess(spawnProcess, executable, args, options, onLog, timeoutMs) {
@@ -98,6 +105,23 @@ function runProcess(spawnProcess, executable, args, options, onLog, timeoutMs) {
 
 function createFlasher(toolDir, spawnProcess = spawn, processTimeoutMs = DEFAULT_PROCESS_TIMEOUT_MS) {
   let selected, busy = false;
+  async function startApplication(onLog, checkTarget, options) {
+    const executable = path.join(toolDir, 'avrdude.exe');
+    const args = ['-C', path.join(toolDir, 'avrdude.conf'), '-c', 'flip1', '-p', 'usb1286', '-F', '-x', 'start_app'];
+    let code = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (checkTarget && !await checkTarget()) {
+        if (!attempt) throw new Error('指定のUSBポートで書き込みモードの基板を確認できません。');
+        break;
+      }
+      if (attempt) onLog('[INFO] Retrying START_APP on the same USB port.\n');
+      code = await runProcess(spawnProcess, executable, args, options, onLog, Math.min(processTimeoutMs, 8000));
+      if (!checkTarget) return { success: code === 0, exitCode: code };
+      if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    // Only the shared HID handshake can confirm a successful restart.
+    return { success: false, exitCode: code };
+  }
   return {
     get busy() { return busy; },
     async select(file) {
@@ -111,20 +135,16 @@ function createFlasher(toolDir, spawnProcess = spawn, processTimeoutMs = DEFAULT
       selected = { text, name: path.basename(file), bytes };
       return { name: selected.name, bytes, ...firmwareInfo };
     },
-    async restartDfu(onLog) {
+    async restartDfu(onLog, checkTarget) {
       if (busy) throw new Error('処理中です。');
       busy = true;
       try {
-        const executable = path.join(toolDir, 'avrdude.exe');
-        const options = { windowsHide: true, shell: false };
-        const restartArgs = ['-C', path.join(toolDir, 'avrdude.conf'), '-c', 'flip1', '-p', 'usb1286', '-F', '-x', 'start_app'];
-        const exitCode = await runProcess(spawnProcess, executable, restartArgs, options, onLog, processTimeoutMs);
-        return { success: exitCode === 0, exitCode };
+        return await startApplication(onLog, checkTarget, { windowsHide: true, shell: false });
       } finally {
         busy = false;
       }
     },
-    async flash(onLog) {
+    async flash(onLog, checkTarget) {
       if (busy || !selected) throw new Error('書き込み中、またはファイル未選択です。');
       busy = true;
       let temporary;
@@ -135,18 +155,17 @@ function createFlasher(toolDir, spawnProcess = spawn, processTimeoutMs = DEFAULT
         const executable = path.join(toolDir, 'avrdude.exe');
         const options = { cwd: temporary, windowsHide: true, shell: false };
         const writeArgs = ['-C', path.join(toolDir, 'avrdude.conf'), '-c', 'flip1', '-p', 'usb1286', '-U', 'flash:w:firmware.hex:i'];
+        if (checkTarget && !await checkTarget()) throw new Error('書き込みモードの基板が指定のUSBポートに1台だけ接続されていることを確認してください。');
         const exitCode = await runProcess(spawnProcess, executable, writeArgs, options, onLog, processTimeoutMs);
         if (exitCode !== 0) return { success: false, exitCode, restartSuccess: false, restartExitCode: null };
 
-        onLog('\n[INFO] Starting normal application...\n');
-        const restartArgs = ['-C', path.join(toolDir, 'avrdude.conf'), '-c', 'flip1', '-p', 'usb1286', '-F', '-x', 'start_app'];
-        const restartExitCode = await runProcess(spawnProcess, executable, restartArgs, options, onLog, processTimeoutMs);
-        return {
-          success: true,
-          exitCode,
-          restartSuccess: restartExitCode === 0,
-          restartExitCode
-        };
+        try {
+          const restart = await startApplication(onLog, checkTarget, options);
+          return { success: true, exitCode, restartSuccess: restart.success, restartExitCode: restart.exitCode };
+        } catch (error) {
+          onLog(String(error));
+          return { success: true, exitCode, restartSuccess: false, restartExitCode: null };
+        }
       } finally {
         busy = false;
         if (temporary) {
@@ -158,4 +177,4 @@ function createFlasher(toolDir, spawnProcess = spawn, processTimeoutMs = DEFAULT
     }
   };
 }
-module.exports = { createFlasher, validateHex, extractFirmwareInfo };
+module.exports = { createFlasher, validateHex, extractFirmwareInfo, matchesDfuPort };

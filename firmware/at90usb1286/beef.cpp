@@ -28,6 +28,8 @@ ButtonLedEnvelope button_led_envelopes[BUTTONS];
 volatile diagnostics_report diagnostics{};
 volatile chatter_counts_report chatter_counts{};
 static beef_button_chatter_t button_chatter;
+static uint16_t sent_edge_sequence;
+static bool streaming_diagnostics;
 
 static void snapshot_turntable_rgb() {
   // Snapshot only for an already scheduled diagnostic packet. Updating these
@@ -71,17 +73,50 @@ bool run_bootloader ATTR_NO_INIT;
 // used only for the much smaller diagnostics input report.
 HidReport<config, INTERFACE_ID_Config, CONFIG_IN_EPADDR> config_hid_report;
 
-ISR(TIMER1_COMPA_vect) {
-  milliseconds++;
+// Active-low inputs in CONFIG_ALL_HW_PIN order. Snapshot each port once.
+static inline uint16_t sample_physical_buttons() {
+  const uint8_t a=~PINA, b=~PINB, c=~PINC, d=~PIND, e=~PINE;
+  return (e&1u) | ((b&64u)>>5) | ((d&16u)>>2) | ((d&4u)<<1)
+       | ((d&1u)<<4) | ((d&64u)>>1) | ((b&16u)<<2) | ((c&1u)<<7)
+       | ((a&16u)<<4) | ((a&64u)<<3) | ((c&4u)<<8);
 }
 
-static uint16_t sample_physical_buttons() {
-  uint16_t state = 0;
-  for (uint8_t i = 0; i < BUTTONS; ++i) {
-    const bool pressed = ~*buttons[i].INPUT_PORT.PIN & (1 << buttons[i].input_pin);
-    state |= uint16_t(pressed) << i;
+struct ButtonTransition { uint16_t bits; uint32_t ticks; };
+volatile uint32_t button_ticks_100us;
+static uint8_t tick_phase;
+static volatile uint32_t dropped_samples;
+static volatile ButtonTransition transitions[BEEF_BUTTON_QUEUE_SLOTS];
+static volatile uint8_t head, tail;
+static volatile bool sampling;
+static volatile uint16_t last_sample;
+static uint16_t consumed;
+uint32_t button_sample_us;
+
+ISR(TIMER1_COMPA_vect) {
+  // Keep the compare schedule on the free-running counter even after a long LED transfer.
+  uint16_t next_compare = OCR1A;
+  do {
+    next_compare += 25;
+    ++button_ticks_100us;
+    if (++tick_phase == 10) {
+      tick_phase = 0;
+      ++milliseconds;
+    }
+  } while ((int16_t)(next_compare - TCNT1) <= 1);
+  OCR1A = next_compare;
+  if (!sampling || sleep) return;
+  const uint16_t bits = sample_physical_buttons();
+  if (bits == last_sample) return;
+  const uint8_t next = (head + 1u) & (BEEF_BUTTON_QUEUE_SLOTS - 1u);
+  // Drop oldest on overload so the final release always reaches the host.
+  if (next == tail) {
+    tail = (tail + 1u) & (BEEF_BUTTON_QUEUE_SLOTS - 1u);
+    ++dropped_samples;
   }
-  return state;
+  transitions[head].bits = bits;
+  transitions[head].ticks = button_ticks_100us;
+  head = next;
+  last_sample = bits;
 }
 
 void application_jump_check() {
@@ -147,12 +182,13 @@ int main() {
   if(boot_buttons==(BUTTON_4|BUTTON_8))dxoller_mode=false;
 #endif
   config_init(&current_config);
-#if DXOLLER_COMPAT
-  if(dxoller_mode)dxoller_encoder_begin();
-#endif
+  turntable_encoder_begin();
   RgbHelper::init(current_config);
   usb_init(current_config);
-  beef_button_chatter_init(&button_chatter, sample_physical_buttons());
+  consumed = sample_physical_buttons();
+  beef_button_chatter_init(&button_chatter, consumed);
+  last_sample = consumed;
+  sampling = true;
 
   timer_arm(&joystick_out_state.hid_expiry_timer, 0);
   timer_arm(&lights_out_state.hid_expiry_timer, 0);
@@ -181,20 +217,22 @@ int main() {
     usb_handler->usb_task(current_config);
     // Non-blocking interrupt-IN diagnostics for the desktop monitor.
     if (dxoller_mode) dxoller_usb_task();
-    else HID_Device_USBTask(&config_hid_report.HID_Interface);
+    else {
+      streaming_diagnostics = true;
+      HID_Device_USBTask(&config_hid_report.HID_Interface);
+      streaming_diagnostics = false;
+    }
   }
 }
 
 // this refers to the hardware timer peripheral
 // unrelated to the timer class in timer.h
 void hardware_timer1_init() {
-  // set up Timer1 in CTC (Clear Timer on Compare Match) mode
-  TCCR1B |= (1 << WGM12);
-
-  // set the value to compare to
-  // assuming a 16MHz clock and a prescaler of 64, this will give us a 1ms tick
-  // (16000000 / (64 * 1000)) - 1 = 249
-  OCR1A = 249;
+  TCCR1B = 0;
+  TCCR1A = 0;
+  TCNT1 = 0;
+  OCR1A = 25; // 100 us at 16 MHz / 64
+  TIFR1 = _BV(OCF1A);
 
   // enable the compare match interrupt
   TIMSK1 |= (1 << OCIE1A);
@@ -294,6 +332,8 @@ void EVENT_USB_Device_Disconnect() { dxoller_usb_reset(); }
 void EVENT_USB_Device_Suspend() {
   dxoller_usb_reset();
   sleep = true;
+  tail = head;
+  last_sample = 0xffff; // force a fresh snapshot after wake
   clear_all_lights();
 }
 
@@ -335,7 +375,7 @@ bool CALLBACK_HID_Device_CreateHIDReport(USB_ClassInfo_HID_Device_t* const HIDIn
         static bool send_diag_after_counts = false;
         uint32_t now_ms;
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { now_ms = milliseconds; }
-        if (!send_diag_after_counts && (uint32_t)(now_ms - last_counts_ms) >= 20u) {
+        if (streaming_diagnostics && !send_diag_after_counts && (uint32_t)(now_ms - last_counts_ms) >= 20u) {
           last_counts_ms = now_ms;
           send_diag_after_counts = true;
           *ReportID = HID_REPORTID_ChatterCounts;
@@ -350,8 +390,16 @@ bool CALLBACK_HID_Device_CreateHIDReport(USB_ClassInfo_HID_Device_t* const HIDIn
         ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
           memcpy(ReportData, (const void*)&diagnostics, sizeof(diagnostics));
         }
+        auto* packet = static_cast<diagnostics_report*>(ReportData);
+        uint16_t raw_buttons;
+        const uint16_t base = streaming_diagnostics ? sent_edge_sequence : button_chatter.event_sequence;
+        packet->edge_sequence = beef_button_chatter_report(&button_chatter, base,
+                                                            &raw_buttons, packet->edge_events);
+        packet->raw_buttons = raw_buttons | (packet->raw_buttons & 0xf800u);
+        bool const new_edges = streaming_diagnostics && packet->edge_sequence != sent_edge_sequence;
+        if (streaming_diagnostics) sent_edge_sequence = packet->edge_sequence;
         *ReportSize = sizeof(diagnostics);
-        bool const force_send = send_diag_after_counts;
+        bool const force_send = send_diag_after_counts || new_edges;
         send_diag_after_counts = false;
         return force_send;
       }
@@ -377,11 +425,17 @@ bool CALLBACK_HID_Device_CreateHIDReport(USB_ClassInfo_HID_Device_t* const HIDIn
           *ReportSize = sizeof(firmware_version) + 3;
           return false;
         }
-        case HID_REPORTID_Diagnostics:
+        case HID_REPORTID_Diagnostics: {
           // Preserve the legacy feature-report layout; RGB is stream-only.
           ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { memcpy(ReportData, (const void*)&diagnostics, DIAGNOSTICS_LEGACY_SIZE); }
+          auto* packet = static_cast<diagnostics_report*>(ReportData);
+          uint16_t raw_buttons;
+          beef_button_chatter_report(&button_chatter, button_chatter.event_sequence,
+                                     &raw_buttons, packet->edge_events);
+          packet->raw_buttons = raw_buttons | (packet->raw_buttons & 0xf800u);
           *ReportSize = DIAGNOSTICS_LEGACY_SIZE;
           return false;
+        }
         default:
           // We're handling a feature report, should only be coming from HID_Device_ProcessControlRequest()
           Endpoint_StallTransaction();
@@ -448,30 +502,35 @@ void set_hid_standby_lighting() {
 }
 
 void process_buttons() {
-  // Sample every physical input in one pass on every main-loop iteration.
-  // B1-B7 therefore use exactly the same low-latency input path regardless
-  // of which AVR port each switch is wired to.
-  button_state = sample_physical_buttons();
-  if (button_state != button_chatter.raw) {
-    uint32_t const now_100us = button_time_100us_now();
-    uint16_t press_thresholds[BUTTONS], release_thresholds[BUTTONS];
-    for (uint8_t i = 0; i < BUTTONS; ++i) {
-      press_thresholds[i] = i < 7 ? current_config.iidx_keys.button_debounce[i]
-                                  : uint16_t(current_config.iidx_buttons_debounce) * 10u;
-      release_thresholds[i] = i < 7 ? current_config.sdvx_keys.button_release_debounce[i]
-                                    : uint16_t(current_config.iidx_buttons_debounce) * 10u;
+  uint32_t ticks;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+    ticks = button_ticks_100us;
+    if (!sampling) consumed = sample_physical_buttons(); // boot combos
+    else if (tail != head) {
+      consumed = transitions[tail].bits;
+      ticks = transitions[tail].ticks;
+      tail = (tail + 1u) & (BEEF_BUTTON_QUEUE_SLOTS - 1u);
     }
-    beef_button_chatter_sample(&button_chatter, button_state, now_100us * 100u,
-                               press_thresholds, release_thresholds);
-    for (uint8_t i = 0; i < 7; ++i) {
-      diagnostics.chatter_edges[i] = button_chatter.close_edges[i];
-      chatter_counts.edges[i] = button_chatter.edge_count[i];
-      chatter_counts.detected[i] = button_chatter.close_edges[i];
+  }
+  button_state = consumed;
+  button_sample_us = ticks * 100UL;
+  if (button_state != button_chatter.raw) {
+    uint16_t const changed = button_state ^ button_chatter.raw;
+    for (uint8_t i = 0; i < BUTTONS; ++i) {
+      if (changed & (1u << i))
+        beef_record_raw_edge(&button_chatter, i, button_state & (1u << i), button_sample_us);
     }
     diagnostics.edge_sequence = button_chatter.event_sequence;
-    memcpy((void*)diagnostics.edge_events, button_chatter.events, sizeof(diagnostics.edge_events));
   }
-  diagnostics.raw_buttons = button_state;
+  // Bits 11..15 carry the rolling queue overflow count on both boards.
+  uint32_t loss_count;
+  ATOMIC_BLOCK(ATOMIC_RESTORESTATE) { loss_count = dropped_samples; }
+  // Use the reserved diagnostic words for a version marker and 32-bit loss count.
+  diagnostics.chatter_edges[3] = 0x4242u;
+  diagnostics.chatter_edges[4] = 0x0102u;
+  diagnostics.chatter_edges[5] = (uint16_t)loss_count;
+  diagnostics.chatter_edges[6] = (uint16_t)(loss_count >> 16);
+  diagnostics.raw_buttons = button_state | (uint16_t(loss_count & 31u) << 11);
 
   // Ignore button inputs after startup
   ignore_buttons = ignore_buttons && button_state;

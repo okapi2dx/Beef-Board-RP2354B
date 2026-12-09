@@ -54,6 +54,9 @@ typedef struct __attribute__((packed)){uint16_t edges[7],detected[7];} chatter_c
 static chatter_counts_t chatter_counts;
 static uint32_t encoder_transitions,encoder_interval_ms;
 static bool gpio_get(unsigned pin){(void)pin;return false;}
+uint16_t beef_protocol_sent_edge_sequence(void){return 0;}
 void beef_protocol_set_diagnostics(const uint8_t data[BEEF_DIAGNOSTICS_SIZE]){(void)data;}
 void beef_protocol_set_chatter_counts(const uint8_t data[BEEF_CHATTER_COUNTS_SIZE]){(void)data;}
 
+
+static volatile uint8_t dropped_samples;

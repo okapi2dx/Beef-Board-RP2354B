@@ -17,7 +17,9 @@ test = r'''
 #include <cstddef>
 #include <cstring>
 #include <cstdio>
+#include <initializer_list>
 #include "diagnostics.h"
+#include "../src/button_chatter.h"
 #define ATOMIC_RESTORESTATE 0
 #define ATOMIC_BLOCK(x) if (true)
 enum { HID_REPORTID_ChatterCounts=7, HID_REPORTID_DiagnosticsStream=5 };
@@ -27,6 +29,9 @@ namespace RgbHelper { uint8_t num_tt_leds=24; }
 uint32_t milliseconds=0;
 volatile diagnostics_report diagnostics{};
 volatile chatter_counts_report chatter_counts{};
+beef_button_chatter_t button_chatter{};
+uint16_t sent_edge_sequence = 0;
+bool streaming_diagnostics = true;
 '''
 test += snapshot
 test += '\nbool stream(uint8_t* ReportID, void* ReportData, uint16_t* ReportSize) {\n' + scheduler + '\n}\n'
@@ -48,6 +53,14 @@ int main() {
     } else assert(memcmp(previous,packet.tt_rgb,3)==0);
   }
   assert(counts==50 && samples==49);
+  beef_button_chatter_init(&button_chatter, 0);
+  for (unsigned n=1; n<=17; ++n)
+    beef_button_chatter_edge(&button_chatter, 0, n%2 != 0, 100u*n, 0, 0);
+  for (unsigned end : {6u, 12u, 17u}) {
+    assert(stream(&id, &packet, &size));
+    assert(id==5 && packet.edge_sequence==end && (packet.raw_buttons & 1)==end%2);
+  }
+  assert(!stream(&id, &packet, &size));
   current_config.disable_leds=true; snapshot_turntable_rgb();
   assert(diagnostics.tt_rgb[0]==0 && diagnostics.tt_rgb[1]==0 && diagnostics.tt_rgb[2]==0);
   current_config.disable_leds=false; tt_leds=nullptr; snapshot_turntable_rgb();

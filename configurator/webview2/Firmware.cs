@@ -75,19 +75,30 @@ sealed partial class Configurator
 
     const string StartArguments = "-F -x start_app";
 
-    async Task<object> RestartDfu()
+    bool MatchesDfuPort(string port)
+    {
+        if (String.IsNullOrEmpty(port)) return false;
+        var devices = UsbLocation().Split('\n').Select(row => row.Trim())
+            .Where(row => row.StartsWith("03EB2FFB:", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (devices.Length != 1) return false;
+        var fields = devices[0].Split(':');
+        return fields.Length == 3 && fields[2].Length > 0 &&
+            String.Equals(fields[1], port, StringComparison.OrdinalIgnoreCase);
+    }
+
+    async Task<object> RestartDfu(string port)
     {
         if (flashing) throw new InvalidOperationException("書き込み中です。");
         flashing = true;
         try
         {
-            int code = await RunAvrdude(StartArguments, root);
-            return new { success = code == 0, exitCode = code };
+            var result = await StartApplication(root, port);
+            return new { success = result.Item1, exitCode = result.Item2 };
         }
         finally { flashing = false; }
     }
 
-    async Task<object> FlashFirmware()
+    async Task<object> FlashFirmware(string port)
     {
         if (flashing || selectedHex == null) throw new InvalidOperationException("書き込み中、またはファイル未選択です。");
         flashing = true;
@@ -97,12 +108,14 @@ sealed partial class Configurator
         {
             Directory.CreateDirectory(directory);
             File.WriteAllText(file, selectedHex, new UTF8Encoding(false));
-            int code = await RunAvrdude("-U flash:w:firmware.hex:i", directory);
+            int? code = await RunAvrdude("-U flash:w:firmware.hex:i", directory, port);
             int? restart = null;
             if (code == 0)
             {
                 Post(new { topic = "log", value = "\n[INFO] Starting normal application...\n" });
-                restart = await RunAvrdude(StartArguments, directory);
+                var result = await StartApplication(directory, port);
+                restart = result.Item2;
+                return new { success = true, exitCode = code, restartSuccess = result.Item1, restartExitCode = restart };
             }
             return new { success = code == 0, exitCode = code, restartSuccess = restart == 0, restartExitCode = restart };
         }
@@ -114,9 +127,28 @@ sealed partial class Configurator
         }
     }
 
-    Task<int> RunAvrdude(string arguments, string directory)
+    async Task<Tuple<bool, int?>> StartApplication(string directory, string port)
     {
-        return Task.Run(() => {
+        int? code = null;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            int? result;
+            try {
+                result = await RunAvrdude(StartArguments, directory, port, skipIfTargetMissing: true);
+            } catch (Exception error) {
+                Post(new { topic = "log", value = error.Message });
+                break;
+            }
+            if (!result.HasValue) break;
+            code = result;
+            if (attempt < 2) await Task.Delay(500);
+        }
+        return Tuple.Create(false, code);
+    }
+
+    Task<int?> RunAvrdude(string arguments, string directory, string port, bool skipIfTargetMissing = false)
+    {
+        return Task.Run<int?>(() => {
             string folder = Path.Combine(root, "avrdude");
             var info = new ProcessStartInfo(Path.Combine(folder, "avrdude.exe"),
                 "-C \"" + Path.Combine(folder, "avrdude.conf") + "\" -c flip1 -p usb1286 " + arguments)
@@ -131,10 +163,24 @@ sealed partial class Configurator
                 };
                 child.OutputDataReceived += emit;
                 child.ErrorDataReceived += emit;
+                bool targetMatches;
+                try { targetMatches = MatchesDfuPort(port); }
+                catch (Exception)
+                {
+                    if (!skipIfTargetMissing) throw;
+                    targetMatches = false;
+                }
+                if (!targetMatches)
+                {
+                    if (!skipIfTargetMissing)
+                        throw new IOException("書き込みモードの基板が指定のUSBポートに1台だけ接続されていることを確認してください。");
+                    Queue(() => Post(new { topic = "log", value = "[INFO] DFU target could not be verified. Automatic restart skipped.\n" }));
+                    return null;
+                }
                 child.Start();
                 child.BeginOutputReadLine();
                 child.BeginErrorReadLine();
-                if (!child.WaitForExit(60000))
+                if (!child.WaitForExit(arguments == StartArguments ? 8000 : 60000))
                 {
                     child.Kill();
                     throw new TimeoutException("AVRDUDEが応答しません。");

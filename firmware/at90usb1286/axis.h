@@ -48,7 +48,5 @@ extern AnalogAxis analog_y;
 extern QeAxis tt_x;
 extern QeAxis tt_y;
 
-#if DXOLLER_COMPAT
-void dxoller_encoder_begin();
-void dxoller_encoder_sample();
-#endif
+void turntable_encoder_begin();
+void turntable_encoder_sample();

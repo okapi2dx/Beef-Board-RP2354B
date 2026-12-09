@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createFlasher, validateHex } = require('./native-flash.cjs');
+const { createFlasher, validateHex, matchesDfuPort } = require('./native-flash.cjs');
 const good = ':0400000001020304F2\n:00000001FF\n';
 test('HEX rejects corrupt/empty/trailing data and accepts AVR upper addresses', () => {
   assert.equal(validateHex(good), 4);
@@ -116,4 +116,57 @@ test('native process timeout terminates avrdude and clears busy state', async ()
   await assert.rejects(flasher.restartDfu(() => {}), /avrdude timed out after 10ms/);
   assert.equal(killed, 1);
   assert.equal(flasher.busy, false);
+});
+
+test('native DFU requires one device at the expected USB port', () => {
+  const selected = '03EB2FFB:PCIROOT(0)#USBROOT(0)#USB(1):-';
+  const other = selected.replace('USB(1)', 'USB(2)');
+  const port = 'PCIROOT(0)#USBROOT(0)#USB(1)';
+  assert.equal(matchesDfuPort(selected, port), true);
+  for (const rows of ['', other, selected + '\n' + other, selected + '\n03EB2FFB:']) {
+    assert.equal(matchesDfuPort(rows, port), false);
+  }
+  assert.equal(matchesDfuPort(selected, null), false);
+});
+
+test('changed DFU target skips writing or restarting while retaining the flash result', async () => {
+  const folder = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'test-flash-target-'));
+  const filename = path.join(folder, 'firmware.hex');
+  const calls = [];
+  const flasher = createFlasher('C:/tools', (_exe, argv) => {
+    calls.push(argv);
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 0));
+    return child;
+  });
+  try {
+    await fs.writeFile(filename, good);
+    await flasher.select(filename);
+    await assert.rejects(flasher.flash(() => {}, async () => false), /USBポート/);
+    await assert.rejects(flasher.restartDfu(() => {}, async () => false), /USBポート/);
+    assert.equal(calls.length, 0);
+    let checks = 0;
+    const result = await flasher.flash(() => {}, async () => ++checks === 1);
+    assert.deepEqual(result, { success: true, exitCode: 0, restartSuccess: false, restartExitCode: null });
+    assert.equal(checks, 2);
+    assert.equal(calls.length, 1);
+    assert.equal(flasher.busy, false);
+  } finally {
+    await fs.unlink(filename);
+    await fs.rmdir(folder);
+  }
+});
+
+test('restart retries while the same board stays in DFU and stops after it leaves', async () => {
+  let calls = 0, checks = 0;
+  const flasher = createFlasher('C:/tools', () => {
+    calls++;
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+    setImmediate(() => child.emit('close', 0));
+    return child;
+  });
+  const result = await flasher.restartDfu(() => {}, async () => ++checks < 3);
+  assert.equal(calls, 2);
+  assert.equal(result.success, false, "DFU disappearance alone cannot confirm HID recovery");
 });

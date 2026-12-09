@@ -10,7 +10,9 @@ after(() => { for (const file of fs.readdirSync(dir)) fs.unlinkSync(path.join(di
 for (const name of ['feature-report', 'usb-mode']) {
   const source = fs.readFileSync(`src/lib/types/${name}.ts`, 'utf8');
   const code = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText
-    .replace("'./feature-report'", "'./feature-report.mjs'");
+    .replace("'./feature-report'", "'./feature-report.mjs'")
+    .replace("import { deviceSerialNumber, discoverNativeHid } from './hid';",
+      "const deviceSerialNumber = device => device.serialNumber; const discoverNativeHid = usage => window.beefNative.discoverHidDevices(usage);");
   fs.writeFileSync(path.join(dir, `${name}.mjs`), code);
 }
 const m = await import(pathToFileURL(path.join(dir, 'usb-mode.mjs')));
@@ -87,4 +89,52 @@ test('reject multiple boards, changed ports and swapped serials without timing o
   }
   window.beefNative.usbLocation = async () => '1CCF8048:PORT:A\n1CCF8048:OTHER:B';
   await assert.rejects(m.waitForUsbMode(1, 'PORT:A', undefined, 500), /複数/);
+});
+
+test('switch only the selected board while another is connected', async () => {
+  const untouched = {...board(status(1, 1)), serialNumber:'B'};
+  const selected = {...board(), serialNumber:'A'};
+  const replacement = {...board(status(1, 1)), serialNumber:'A'};
+  const otherRow = '1CCF8048:OTHER:B';
+  window.beefNative.usbLocation = async () => [otherRow, '1CCF8048:PORT:A'].join('\n');
+  navigator.hid.getDevices = async () => [untouched, selected];
+  const found = await m.discoverUsbMode(false, false, 'A');
+  assert.equal(found.device, selected);
+  assert.equal(await m.usbLocation(found.device), 'PORT:A');
+  await m.setUsbMode(found.device, 1);
+  assert.equal(selected.writes.length, 1);
+  assert.equal(untouched.writes.length, 0);
+
+  let reads = 0;
+  navigator.hid.getDevices = async () => ++reads < 2 ? [untouched] : [untouched, replacement];
+  assert.equal((await m.waitForUsbMode(1, 'PORT:A', undefined, 1200, 'A')).device, replacement);
+  navigator.hid.getDevices = async () => [untouched];
+  await assert.rejects(m.waitForUsbMode(1, 'PORT:A', undefined, 300, 'A'), /確認できませんでした/);
+  navigator.hid.getDevices = async () => [untouched, replacement];
+  window.beefNative.usbLocation = async () => [otherRow, '1CCF8048:WRONG:A'].join('\n');
+  await assert.rejects(m.waitForUsbMode(1, 'PORT:A', undefined, 400, 'A'), /異なる/);
+  navigator.hid.getDevices = async () => [replacement, {...replacement}];
+  await assert.rejects(m.discoverUsbMode(false, false, 'A'), /複数/);
+});
+
+test('list only DXOLLER devices through the USB mode interface', async () => {
+  const normal = board();
+  const dxoller = {...board(status(1,1)), opened:true, serialNumber:'DX'};
+  const bad = board(new DataView(new ArrayBuffer(16)));
+  for (const device of [normal, dxoller, bad]) device.close = async () => { device.opened = false; };
+  navigator.hid.getDevices = async () => [normal,dxoller,bad];
+  assert.deepEqual(await m.discoverDxollerBoards(),[dxoller]);
+  assert.equal(dxoller.opened,true);
+  assert.equal(normal.opened,false);
+  assert.equal(bad.opened,false);
+  assert.ok([normal,dxoller,bad].every(device=>device.writes.length===0));
+});
+
+test('reject a DXOLLER board unplugged after it entered the picker', async () => {
+  const device = board(status(1,1));
+  device.close = async () => { device.opened=false; };
+  navigator.hid.getDevices = async () => [device];
+  await m.confirmDxollerBoard(device);
+  navigator.hid.getDevices = async () => [];
+  await assert.rejects(m.confirmDxollerBoard(device),/基板が見つかりません/);
 });

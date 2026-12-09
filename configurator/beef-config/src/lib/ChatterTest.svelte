@@ -17,8 +17,8 @@
 	let { config, active }: { config: Config; active: boolean } = $props();
 	let outputButtons = $state(0);
 	let rawButtons = $state(0);
-	let signalSamples = $state<{ timestamp: number; buttonIndex: number; pressed: boolean }[]>([]);
-	let outputSamples = $state<typeof signalSamples>([]);
+	let signalSamples = $state.raw<{ timestamp: number; buttonIndex: number; pressed: boolean }[]>([]);
+	let outputSamples = $state.raw<typeof signalSamples>([]);
 	let waveMode = $state<'before' | 'after'>('before');
 	let windowVisible = $state(true);
 	const waveformRunning = $derived(windowVisible);
@@ -42,9 +42,10 @@
 	let buttonEdges = $state<number[]>(Array(7).fill(0));
 	let chatterCounts = $state<number[]>(Array(7).fill(0));
 	// Entries are immutable after publication; only replacing the array is reactive.
-	let edgeEvents = $state.raw<{ id: number; timestamp: number; waveTimestamp: number; button: string; buttonIndex: number; pressed: boolean; phase: 'press' | 'release'; interval: number; threshold: number; chatter: boolean; candidate: boolean; phaseElapsed: number | undefined; logVisible: boolean }[]>([]);
+	let edgeEvents = $state.raw<{ id: number; timestamp: number; waveTimestamp: number; button: string; buttonIndex: number; pressed: boolean; phase: 'press' | 'release'; interval: number; threshold: number; chatter: boolean; candidate: boolean; phaseElapsed: number | undefined; phaseStart: boolean }[]>([]);
 	let edgeMode = $state<'press' | 'release'>('press');
 	let logFilter = $state<'all' | 'press' | 'release'>('all');
+	let showAllLogEdges = $state(false);
 	let autoSetting = $state(false);
 	let bulkSetting = $state(false);
 	let waveformNow = $state(0);
@@ -69,8 +70,8 @@
 	let lastLogInteractionAt = 0;
 	let logJumpQueued = false;
 	const labels = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7'];
-	const waveWindowMs = 1000;
-	const detailWindowMs = 50;
+	let waveWindowMs = $state(1000);
+	let detailWindowMs = $state(50);
 	const maxWaveSamples = 20000;
 	const maxLogEntries = 1000;
 	const logRowHeight = 26;
@@ -78,6 +79,8 @@
 	const totalEdges = $derived(buttonEdges.reduce((sum, count) => sum + count, 0));
 	const detectedCount = $derived(chatterCounts.reduce((sum, count) => sum + count, 0));
 	const detectionRate = $derived(totalEdges ? detectedCount / totalEdges * 100 : 0);
+	const formatMilliseconds = (ms: number) => ms.toFixed(1);
+	const formatLogInterval = (units: number) => units >= 10000 ? '≥1000.0' : formatMilliseconds(units / 10);
 	const percent = (detected: number, edges: number) => (edges ? detected / edges * 100 : 0).toFixed(1);
 	const currentThresholds = $derived({
 		press: Array.from(config.iidx_button_debounce),
@@ -86,7 +89,7 @@
 	// Weak keys release results automatically when old logs/details are discarded.
 	const evaluatedEntries = new WeakMap<(typeof edgeEvents)[number], (typeof edgeEvents)[number]>();
 	const currentLog = $derived(edgeEvents.map(withCurrentSetting));
-	const visibleLog = $derived(currentLog.filter((entry) => entry.logVisible && (logFilter === 'all' || entry.pressed === (logFilter === 'press'))));
+	const visibleLog = $derived(currentLog.filter((entry) => (waveMode === 'before' || acceptedLogIds.has(entry.id)) && (showAllLogEdges || entry.phaseStart || entry.chatter || entry.id === selectedLogId) && (logFilter === 'all' || entry.pressed === (logFilter === 'press'))));
 	const oldestWaveTime = $derived(edgeEvents.at(-1)?.waveTimestamp);
 	const earliestViewEnd = $derived(oldestWaveTime === undefined ? waveformNow : Math.max(0, oldestWaveTime + waveWindowMs / 2));
 	const maxBackMs = $derived(Math.max(0, waveformNow - earliestViewEnd));
@@ -96,12 +99,30 @@
 	const lastRenderedLog = $derived(Math.min(visibleLog.length, Math.ceil((logScrollTop + logViewportHeight) / logRowHeight) + logOverscan));
 	const renderedLog = $derived(visibleLog.slice(firstRenderedLog, lastRenderedLog));
 	const selectedLog = $derived(detailView ? withCurrentSetting(detailView.entry) : currentLog.find((entry) => entry.id === selectedLogId));
-	const waveMarkers = $derived((detailView ? detailView.entries.map(withCurrentSetting) : currentLog).filter((entry) => entry.chatter)
+	const waveMarkers = $derived((detailView ? detailView.entries.map(withCurrentSetting) : currentLog).filter((entry) => entry.chatter && (waveMode === 'before' || acceptedLogIds.has(entry.id)))
 		.map((entry) => ({ id: entry.id, timestamp: entry.waveTimestamp, buttonIndex: entry.buttonIndex, phase: entry.phase, pressed: entry.pressed })));
 	const displayedWindowMs = $derived(detailView ? detailWindowMs : waveWindowMs);
 	const displayedEnd = $derived(detailView ? detailView.centerTimestamp + detailWindowMs / 2 : viewEnd);
-	const replayedSamples = $derived(replayDebounce(detailView?.samples ?? signalSamples,
-		config.iidx_button_debounce, config.sdvx_keys.button_release_debounce, detailView?.gaps ?? waveGaps));
+	const allReplayedSamples = $derived(replayDebounce(signalSamples,
+		config.iidx_button_debounce, config.sdvx_keys.button_release_debounce, waveGaps));
+	const replayedSamples = $derived(detailView ? replayDebounce(detailView.samples,
+		config.iidx_button_debounce, config.sdvx_keys.button_release_debounce, detailView.gaps) : allReplayedSamples);
+	const acceptedLogIds = $derived.by(() => {
+		const accepted = new Map<number, number>();
+		for (let button = 0; button < labels.length; button++) {
+			const entries = currentLog.filter(entry => entry.buttonIndex === button).reverse();
+			const outputs = allReplayedSamples.filter(sample => sample.buttonIndex === button);
+			let index = 0;
+			let latest: (typeof entries)[number] | undefined;
+			for (const output of outputs) {
+				while (index < entries.length && entries[index].waveTimestamp <= output.timestamp + 1e-7) {
+					latest = entries[index++];
+				}
+				if (latest && latest.pressed === output.pressed) accepted.set(latest.id, output.timestamp);
+			}
+		}
+		return accepted;
+	});
 	const intervalMeasurement = $derived(detailView && measurementEdges.length === 2
 		? measureWaveInterval((waveMode === 'before' ? detailView.samples : replayedSamples)
 			.filter(sample => sample.buttonIndex === detailView?.entry.buttonIndex),
@@ -149,6 +170,7 @@
 
 	function showLogDetail(entry: (typeof edgeEvents)[number], centerTimestamp = entry.waveTimestamp): void {
 		measurementEdges = [];
+		detailWindowMs = 50;
 		wavePanned = false;
 		waveFocus = undefined;
 		detailView = {
@@ -164,7 +186,7 @@
 		lastLogInteractionAt = 0;
 	}
 
-	function focusWaveAt(buttonIndex: number, timestamp: number): void {
+	function focusWaveAt(buttonIndex: number, timestamp: number, markerEntry?: (typeof edgeEvents)[number]): void {
 		if (timestamp < 0 || timestamp > (detailView?.availableUntil ?? waveformNow)) return;
 		if (detailView) {
 			const edges = waveforms.find(wave => wave.buttonIndex === buttonIndex)?.edgeLabels ?? [];
@@ -175,10 +197,12 @@
 			return;
 		}
 		const tolerance = displayedWindowMs * 10 / 646;
-		const nearby = edgeEvents.filter((entry) => entry.buttonIndex === buttonIndex)
+		const eventTime = (entry: (typeof edgeEvents)[number]) =>
+			waveMode === 'after' ? acceptedLogIds.get(entry.id) ?? Infinity : entry.waveTimestamp;
+		const nearby = edgeEvents.filter((entry) => entry.buttonIndex === buttonIndex && Number.isFinite(eventTime(entry)))
 			.reduce<(typeof edgeEvents)[number] | undefined>((closest, entry) =>
-				!closest || Math.abs(entry.waveTimestamp - timestamp) < Math.abs(closest.waveTimestamp - timestamp) ? entry : closest, undefined);
-		const entry = nearby && Math.abs(nearby.waveTimestamp - timestamp) <= tolerance ? nearby : undefined;
+				!closest || Math.abs(eventTime(entry) - timestamp) < Math.abs(eventTime(closest) - timestamp) ? entry : closest, undefined);
+		const entry = markerEntry ?? (nearby && Math.abs(eventTime(nearby) - timestamp) <= tolerance ? nearby : undefined);
 		selectedLogId = entry?.id;
 		wavePanned = false;
 		waveFocus = { timestamp, buttonIndex };
@@ -186,8 +210,9 @@
 		fixedViewEnd = timestamp + waveWindowMs / 2;
 		lastLogInteractionAt = 0;
 		if (entry) {
-			if (!visibleLog.some((log) => log.id === entry.id)) logFilter = 'all';
+			if (logFilter !== 'all' && entry.pressed !== (logFilter === 'press')) logFilter = 'all';
 			void tick().then(() => {
+				if (selectedLogId !== entry.id) return;
 				const index = visibleLog.findIndex((log) => log.id === entry.id);
 				if (logViewport && index >= 0) {
 					logViewport.scrollTop = Math.max(0, index * logRowHeight - (logViewport.clientHeight - logRowHeight) / 2);
@@ -207,11 +232,8 @@
 		const markerId = clickedMarkerId ?? (event.target as Element).closest('[data-wave-marker-id]')?.getAttribute('data-wave-marker-id');
 		const marker = markerId == null ? undefined : edgeEvents.find((entry) => entry.id === Number(markerId));
 		if (marker) {
-			const markerX = 48 + (marker.waveTimestamp - displayedEnd + displayedWindowMs) / displayedWindowMs * 646;
-			if (waveforms.some((wave) => wave.buttonIndex === marker.buttonIndex && wave.transitions.some((edge) => Math.abs(edge - markerX) < .001))) {
-				focusWaveAt(marker.buttonIndex, marker.waveTimestamp);
-				return;
-			}
+			focusWaveAt(marker.buttonIndex, marker.waveTimestamp, marker);
+			return;
 		}
 		const toleranceX = 6 * 700 / bounds.width;
 		const toleranceY = 6 * 320 / bounds.height;
@@ -221,6 +243,28 @@
 			closest === undefined || Math.abs(edge.x - x) < Math.abs(closest.x - x) ? edge : closest, undefined);
 		if (edge === undefined || Math.abs(edge.x - x) > toleranceX) return;
 		focusWaveAt(wave.buttonIndex, edge.timestamp);
+	}
+
+	function zoomWave(event: WheelEvent): void {
+		if (event.deltaY === 0) return;
+		event.preventDefault();
+		const bounds = (event.currentTarget as SVGSVGElement).getBoundingClientRect();
+		const fraction = Math.max(0, Math.min(1, ((event.clientX - bounds.left) / bounds.width * 700 - 48) / 646));
+		const oldWindow = detailView ? detailWindowMs : waveWindowMs;
+		const oldEnd = detailView ? detailView.centerTimestamp + oldWindow / 2 : viewEnd;
+		const anchor = oldEnd - oldWindow + fraction * oldWindow;
+		const next = Math.max(1, Math.min(1000, oldWindow * Math.exp(Math.max(-1, Math.min(1, event.deltaY * 0.002)))));
+		const nextEnd = anchor + (1 - fraction) * next;
+		if (detailView) {
+			detailView.centerTimestamp = Math.max(0, Math.min(detailView.availableUntil, nextEnd - next / 2));
+			detailWindowMs = next;
+		} else {
+			const center = Math.max(oldestWaveTime ?? 0, Math.min(waveformNow, nextEnd - next / 2));
+			waveWindowMs = next;
+			fixedViewEnd = center + next / 2;
+			wavePanned = true;
+			viewingLive = false;
+		}
 	}
 
 	function startWaveDrag(event: PointerEvent): void {
@@ -394,7 +438,7 @@
 
 	function moveWaveHistory(event: Event): void {
 		wavePanned = false;
-		const back = Number((event.currentTarget as HTMLInputElement).value);
+		const back = Math.min(maxBackMs, Number((event.currentTarget as HTMLInputElement).value));
 		selectedLogId = undefined;
 		waveFocus = undefined;
 		viewingLive = back === 0;
@@ -427,7 +471,7 @@
 	function trimWaveHistory(): void {
 		const oldest = edgeEvents.at(-1);
 		if (!oldest) return;
-		const cutoff = oldest.waveTimestamp - waveWindowMs / 2;
+		const cutoff = oldest.waveTimestamp - 500;
 		const trim = (history: typeof signalSamples) => {
 			const retained = history.filter((sample) => sample.timestamp >= cutoff).slice(-maxWaveSamples);
 			const historyStart = Math.max(cutoff, retained[0]?.timestamp ?? cutoff);
@@ -490,9 +534,9 @@
 		if (!active || !waveformRunning) return;
 		let frame = 0;
 		let running = true;
-		const animate = () => {
+		const animate = (now: number) => {
 			if (!running) return;
-			waveformNow = waveClock.advance(performance.now());
+			waveformNow = waveClock.advance(now);
 			frame = window.requestAnimationFrame(animate);
 		};
 		frame = window.requestAnimationFrame(animate);
@@ -509,6 +553,8 @@
 		}
 		if (!active) return;
 		let previousSequence: number | undefined;
+		let previousOverflow: number | undefined;
+		let pendingTrim = 0;
 		let lastCounters: ChatterCounts | undefined;
 		const lastEdgeAt = Array(7).fill(0) as number[];
 		const lastPhase = Array<'press' | 'release' | undefined>(7).fill(undefined);
@@ -545,9 +591,14 @@
 			const sampleTime = performance.now();
 			const nextButtons = data.buttons & 0x7f;
 			const nextRawButtons = data.rawButtons & 0x7f;
+			const overflow = data.inputLossCount ?? (data.rawButtons >>> 11);
+			const queueLost = previousOverflow !== undefined && overflow !== previousOverflow;
+			previousOverflow = overflow;
 			if (!detailView && !waveFocus && !wavePanned && nextButtons & ~outputButtons) { viewingLive = true; selectedLogId = undefined; lastLogInteractionAt = 0; }
 			const hasEdge = previousSequence !== undefined && data.edgeSequence !== previousSequence;
-			waveformNow = waveClock.record(sampleTime, nextRawButtons, hasEdge || nextRawButtons !== rawButtons);
+			const activity = hasEdge || nextRawButtons !== rawButtons || nextButtons !== outputButtons;
+			const recordedNow = waveClock.record(sampleTime, nextRawButtons, hasEdge || nextRawButtons !== rawButtons);
+			if (activity) waveformNow = recordedNow;
 			outputButtons = nextButtons;
 			rawButtons = nextRawButtons;
 			const recordOutputState = () => {
@@ -567,13 +618,16 @@
 				if (corrections.length) signalSamples = [...signalSamples, ...corrections];
 			};
 			if (previousSequence === undefined) { reconcileRawState(); recordOutputState(); previousSequence = data.edgeSequence; return; }
-			const { slots, lost } = diagnosticEventSlots(previousSequence, data.edgeSequence);
+			const { slots, lost: packetLost } = diagnosticEventSlots(previousSequence, data.edgeSequence);
+			const lost = packetLost || queueLost;
 			const unseen = slots.length;
-			if (!unseen) { reconcileRawState(); recordOutputState(); return; }
+			if (!unseen && !lost) { reconcileRawState(); recordOutputState(); return; }
 			if (lost) resetStream();
 			const now = sampleTime;
 			const events: typeof edgeEvents = [];
 			const rawSamples: typeof signalSamples = [];
+			const rawCounts = Array(7).fill(0);
+			const rawDetected = Array(7).fill(0);
 			const eventAt = Array(unseen).fill(now) as number[];
 			const laterAt = Array<number | undefined>(7).fill(undefined);
 			const laterInterval = Array(7).fill(0) as number[];
@@ -581,7 +635,9 @@
 				const slot = slots[n];
 				const buttonIndex = data.edgeEvents[slot] & 0x0f;
 				if (buttonIndex >= 7) continue;
-				const interval = data.edgeEvents[slot + 1] | (data.edgeEvents[slot + 2] << 8);
+				const intervalWord = data.edgeEvents[slot + 1] | (data.edgeEvents[slot + 2] << 8);
+				const intervalUs = intervalWord * (data.preciseEdgeSlots?.[slot / 3] ? 1 : 100);
+				const interval = intervalUs / 100;
 				const later = laterAt[buttonIndex];
 				eventAt[n] = later === undefined || laterInterval[buttonIndex] >= 10000 ? now : later - laterInterval[buttonIndex] / 10;
 				laterAt[buttonIndex] = eventAt[n];
@@ -590,35 +646,50 @@
 			for (let n = 0; n < unseen; n++) {
 				const slot = slots[n];
 				const code = data.edgeEvents[slot];
-				const interval = data.edgeEvents[slot + 1] | (data.edgeEvents[slot + 2] << 8);
+				const intervalWord = data.edgeEvents[slot + 1] | (data.edgeEvents[slot + 2] << 8);
+				const intervalUs = intervalWord * (data.preciseEdgeSlots?.[slot / 3] ? 1 : 100);
+				const interval = intervalUs / 100;
 				const buttonIndex = code & 0x0f;
 				if (buttonIndex >= 7) continue;
 				const pressed = Boolean(code & 0x80);
-				const phase = code & 0x20 ? 'release' : 'press';
-				const phaseStart = Boolean(code & 0x10);
+				const rawEdge = data.rawEdgeSlots?.[slot / 3];
+				const phaseStart = rawEdge
+					? lastPhase[buttonIndex] === undefined || phaseElapsed[buttonIndex] + intervalUs >= 16000
+					: Boolean(code & 0x10);
+				const phase = rawEdge
+					? (phaseStart ? (pressed ? 'press' : 'release') : lastPhase[buttonIndex]!)
+					: (code & 0x20 ? 'release' : 'press');
 				const estimated = eventAt[n];
 				const fromPrevious = lastEdgeAt[buttonIndex] && interval < 10000 ? lastEdgeAt[buttonIndex] + interval / 10 : estimated;
 				const timestamp = Math.abs(estimated - fromPrevious) <= 100 ? fromPrevious : estimated;
 				lastEdgeAt[buttonIndex] = timestamp;
 				const threshold = phase === 'press' ? config.iidx_button_debounce[buttonIndex] : config.sdvx_keys.button_release_debounce[buttonIndex];
-				const candidate = Boolean(code & 0x40);
+				const candidate = rawEdge ? !phaseStart && (phase === 'release' ? pressed : !pressed) : Boolean(code & 0x40);
 				if (phaseStart) { lastPhase[buttonIndex] = phase; phaseElapsed[buttonIndex] = 0; }
-				else if (lastPhase[buttonIndex] === phase) phaseElapsed[buttonIndex] += interval;
+				else if (lastPhase[buttonIndex] === phase) phaseElapsed[buttonIndex] += intervalUs;
 				const detected = data.edgeDetected?.[slot / 3];
 				const chatter = candidate && threshold > 0 && (detected ??
-					(lastPhase[buttonIndex] === phase && phaseElapsed[buttonIndex] < threshold));
+					(lastPhase[buttonIndex] === phase && phaseElapsed[buttonIndex] < threshold * 100));
+				if (rawEdge) {
+					rawCounts[buttonIndex]++;
+					if (chatter) rawDetected[buttonIndex]++;
+				}
 				const id = nextLogId++;
-				const elapsed = lastPhase[buttonIndex] === phase ? phaseElapsed[buttonIndex] : undefined;
+				const elapsed = lastPhase[buttonIndex] === phase ? phaseElapsed[buttonIndex] / 100 : undefined;
 				const waveTimestamp = phaseClock.record(buttonIndex, phaseStart, elapsed,
 					waveformNow - Math.max(0, sampleTime - timestamp));
 				rawSamples.push({ timestamp: waveTimestamp, buttonIndex, pressed });
-				events.push({ id, timestamp, waveTimestamp, button: labels[buttonIndex], buttonIndex, pressed, phase, interval, threshold, chatter, candidate, phaseElapsed: lastPhase[buttonIndex] === phase ? phaseElapsed[buttonIndex] : undefined, logVisible: true });
+				events.push({ id, timestamp, waveTimestamp, button: labels[buttonIndex], buttonIndex, pressed, phase, interval, threshold, chatter, candidate, phaseElapsed: elapsed, phaseStart });
 
 				const recommendation = autoTuner.observe(buttonIndex, phaseStart, candidate,
-					lastPhase[buttonIndex] === phase ? phaseElapsed[buttonIndex] : undefined, threshold);
+					elapsed, threshold, data.inputLossCount !== undefined);
 				if (autoSetting && recommendation !== undefined) {
 					setButtonDebounce(buttonIndex, recommendation, phase);
 				}
+			}
+			if (rawCounts.some(Boolean)) {
+				buttonEdges = buttonEdges.map((count, i) => count + rawCounts[i]);
+				chatterCounts = chatterCounts.map((count, i) => count + rawDetected[i]);
 			}
 			// A complete short burst can arrive while the idle-compressed clock is
 			// still at zero. Preserve its recorded intervals instead of clamping
@@ -642,11 +713,20 @@
 				const end = rawSamples.length ? Math.min(...rawSamples.map((sample) => sample.timestamp)) : waveformNow;
 				waveGaps = [...waveGaps, { start: Math.min(end, signalSamples.at(-1)?.timestamp ?? 0), end }];
 			}
-			if (rawSamples.length) signalSamples = [...signalSamples, ...rawSamples].sort((a, b) => a.timestamp - b.timestamp);
+			if (rawSamples.length) {
+				rawSamples.sort((a, b) => a.timestamp - b.timestamp);
+				const ordered = (signalSamples.at(-1)?.timestamp ?? -Infinity) <= rawSamples[0].timestamp;
+				const combined = signalSamples.concat(rawSamples);
+				signalSamples = ordered ? combined : combined.sort((a, b) => a.timestamp - b.timestamp);
+			}
 			reconcileRawState();
 			recordOutputState();
 			if (events.length) edgeEvents = [...events.reverse(), ...edgeEvents].slice(0, maxLogEntries);
-			trimWaveHistory();
+			pendingTrim += events.length;
+			if ((edgeEvents.length >= maxLogEntries && pendingTrim >= 64) || signalSamples.length > maxWaveSamples || outputSamples.length > maxWaveSamples) {
+				pendingTrim = 0;
+				trimWaveHistory();
+			}
 			if (!detailView && selectedLogId !== undefined && !edgeEvents.some((entry) => entry.id === selectedLogId)) selectedLogId = undefined;
 			if (events.length) {
 				detailView = undefined;
@@ -711,15 +791,15 @@
 			<section class="panel waveform-panel" class:wave-detail-panel={detailView !== undefined} aria-label={tr('チャタリング波形', 'Chatter waveform')}>
 				<div class="panel-heading wave-heading">
 					<div class="wave-title">
-						<h2 class="icon-panel-heading"><HeadingIcon kind="chatter" />{detailView ? `${tr('入力波形', 'Input waveform')} — ${detailView.entry.button} · 50ms` : tr('チャタリング波形', 'Chatter waveform')}</h2>
+						<h2 class="icon-panel-heading"><HeadingIcon kind="chatter" />{detailView ? `${tr('入力波形', 'Input waveform')} — ${detailView.entry.button} · ${formatMilliseconds(detailWindowMs)}ms` : tr('チャタリング波形', 'Chatter waveform')}</h2>
 						<HelpText label={tr('チャタリング波形と詳細表示', 'Chatter waveform and details')} side="bottom" sideOffset={8} wrap>
-							<p>{tr('「詳細」で50ms表示。2つのエッジを選ぶと区間・押下・解放時間を測定します。3つ目で選び直し、ドラッグで移動。「戻る」で選択ログへ、新入力・Escで最新へ戻ります。', 'Details shows 50ms. Select two edges to measure total, pressed and released time. A third edge starts a new measurement; drag to pan. Back returns to the log; new input or Esc returns to live view.')}</p>
+							<p>{tr('「詳細」で波形を拡大表示。全体・詳細ともホイールで拡大・縮小できます。2つのエッジを選ぶと区間・押下・解放時間を測定します。3つ目で選び直し、ドラッグで移動。「戻る」で選択ログへ、新入力・Escで最新へ戻ります。', 'Details shows an enlarged waveform. Use the wheel to zoom either view. Select two edges to measure total, pressed and released time. A third edge starts a new measurement; drag to pan. Back returns to the log; new input or Esc returns to live view.')}</p>
 						</HelpText>
 					</div>
 					<div class="wave-actions">
 						<div class="wave-mode" role="group" aria-label={tr('波形の表示', 'Waveform display')}>
-							<button type="button" class:wave-mode-selected={waveMode === 'before'} aria-pressed={waveMode === 'before'} onclick={() => { if (waveMode !== 'before') measurementEdges = []; waveMode = 'before'; }}>{tr('抑制前', 'Before suppression')}</button>
-							<button type="button" class:wave-mode-selected={waveMode === 'after'} aria-pressed={waveMode === 'after'} onclick={() => { if (waveMode !== 'after') measurementEdges = []; waveMode = 'after'; }}>{tr('抑制後', 'After suppression')}</button>
+							<button type="button" class:wave-mode-selected={waveMode === 'before'} aria-pressed={waveMode === 'before'} onclick={() => { if (waveMode !== 'before') { measurementEdges = []; returnLogToNewest(); } waveMode = 'before'; }}>{tr('抑制前', 'Before suppression')}</button>
+							<button type="button" class:wave-mode-selected={waveMode === 'after'} aria-pressed={waveMode === 'after'} onclick={() => { if (waveMode !== 'after') { measurementEdges = []; returnLogToNewest(); } waveMode = 'after'; }}>{tr('抑制後', 'After suppression')}</button>
 						</div>
 					{#if detailView}
   <button type="button" class="wave-detail-button" onclick={closeLogDetail}>{tr('戻る', 'Back')}</button>
@@ -730,7 +810,7 @@
 </div>
 				{#if waveformRunning}
 <div class="wave-legend"><span class="legend-press">{tr('押下中', 'Pressed')}</span><span class="legend-release">{tr('解放中', 'Released')}</span><span class="legend-chatter">{tr('チャタリング', 'Chatter')}</span>{#if displayedGaps.length}<span class="wave-note missing-note">{tr('入力イベントの欠落あり・再現できない区間', 'Missing input events: this range cannot be replayed')}</span>{/if}</div>
-				<svg class="waveform" class:detail-waveform={detailView !== undefined} viewBox="0 0 700 320" preserveAspectRatio="none" role="button" tabindex="0" class:wave-dragging={waveDragging} onpointerdown={startWaveDrag} onpointermove={moveWaveDrag} onpointerup={stopWaveDrag} onpointercancel={stopWaveDrag} onlostpointercapture={stopWaveDrag} onkeydown={focusWaveFromKeyboard} aria-label={detailView ? `${detailView.entry.button} ${tr('詳細波形・50ms', 'detail waveform, 50ms')}` : tr('ボタン入力波形', 'Button input waveform')} data-testid="button-waveform">
+				<svg class="waveform" class:detail-waveform={detailView !== undefined} viewBox="0 0 700 320" preserveAspectRatio="none" role="button" tabindex="0" class:wave-dragging={waveDragging} onwheel={zoomWave} onpointerdown={startWaveDrag} onpointermove={moveWaveDrag} onpointerup={stopWaveDrag} onpointercancel={stopWaveDrag} onlostpointercapture={stopWaveDrag} onkeydown={focusWaveFromKeyboard} aria-label={detailView ? `${detailView.entry.button} ${tr('詳細波形', 'detail waveform')}` : tr('ボタン入力波形', 'Button input waveform')} data-testid="button-waveform">
 					{#if detailView}
 						<rect x="48" y="10" width="646" height="275" rx="4" class="detail-plot-background" />
 						{#each Array.from({ length: 21 }, (_, i) => i) as tick}
@@ -739,7 +819,7 @@
 					{/if}
 					{#each [0, 1, 2, 3, 4] as tick}
 						<line x1={48 + tick * 161.5} x2={48 + tick * 161.5} y1="10" y2="285" class="grid-line" />
-						<text x={48 + tick * 161.5} y="310" text-anchor={tick === 0 ? 'start' : tick === 4 ? 'end' : 'middle'} class="time-label">{detailView ? tick * 12.5 : Math.round(-displayedWindowMs + tick * displayedWindowMs / 4)}ms</text>
+						<text x={48 + tick * 161.5} y="310" text-anchor={tick === 0 ? 'start' : tick === 4 ? 'end' : 'middle'} class="time-label">{formatMilliseconds(detailView ? tick * detailWindowMs / 4 : -displayedWindowMs + tick * displayedWindowMs / 4)}ms</text>
 					{/each}
 					{#if detailView && measurementPositions.length === 2}
 						<rect x={Math.max(48, Math.min(...measurementPositions))} y="45" width={Math.max(0, Math.min(694, Math.max(...measurementPositions)) - Math.max(48, Math.min(...measurementPositions)))} height="220" class="measurement-range" />
@@ -793,12 +873,12 @@
 				</svg>
 				<div class="wave-footer">
 				{#if detailView}
-					<div class="detail-info" data-testid="wave-detail-info"><span>{detailView.entry.pressed ? tr('押下', 'Press') : tr('解放', 'Release')}</span><span>{selectedLog!.phase === 'press' ? tr('押下時', 'On press') : tr('解放時', 'On release')}</span><span>{tr('間隔', 'Interval')} {(detailView.entry.interval / 10).toFixed(1)}ms</span><span>{tr('設定値', 'Setting')} {(selectedLog!.threshold / 10).toFixed(1)}ms</span><span class:detail-chatter={selectedLog!.chatter}>{selectedLog!.chatter ? tr('チャタリング検知', 'Chatter detected') : tr('通常入力', 'Normal input')}</span></div>
+					<div class="detail-info" data-testid="wave-detail-info"><span>{detailView.entry.pressed ? tr('押下', 'Press') : tr('解放', 'Release')}</span><span>{selectedLog!.phase === 'press' ? tr('押下時', 'On press') : tr('解放時', 'On release')}</span><span>{tr('間隔', 'Interval')} {formatLogInterval(detailView.entry.interval)}ms</span><span>{tr('設定値', 'Setting')} {formatMilliseconds(selectedLog!.threshold / 10)}ms</span><span class:detail-chatter={selectedLog!.chatter}>{selectedLog!.chatter ? tr('チャタリング検知', 'Chatter detected') : tr('通常入力', 'Normal input')}</span></div>
 					<div class="measurement-info" aria-live="polite" data-testid="wave-measurement">
 						{#if intervalMeasurement}
-							<span>{tr('区間', 'Interval')} <b>{intervalMeasurement.total.toFixed(1)} ms</b></span>
-							<span>{tr('押下', 'Pressed')} <b>{intervalMeasurement.pressed.toFixed(1)} ms</b></span>
-							<span>{tr('解放', 'Released')} <b>{intervalMeasurement.released.toFixed(1)} ms</b></span>
+							<span>{tr('区間', 'Interval')} <b>{formatMilliseconds(intervalMeasurement.total)} ms</b></span>
+							<span>{tr('押下', 'Pressed')} <b>{formatMilliseconds(intervalMeasurement.pressed)} ms</b></span>
+							<span>{tr('解放', 'Released')} <b>{formatMilliseconds(intervalMeasurement.released)} ms</b></span>
 						{:else}
 							<span>{measurementEdges.length === 2 ? tr('欠落または設定変更により測定できません。選び直してください。', 'Cannot measure across missing data or changed edges. Select again.') : measurementEdges.length === 1 ? tr('2つ目のエッジを選択してください', 'Select the second edge') : tr('2つのエッジを選択して区間を測定', 'Select two edges to measure an interval')}</span>
 						{/if}
@@ -806,7 +886,7 @@
 					</div>
 				{:else}
 				<div class="wave-history">
-					<input type="range" min="0" max={maxBackMs} step="any" value={viewBackMs} oninput={moveWaveHistory} aria-label={tr('波形履歴', 'Waveform history')} title={tr('左へ動かすと保持中の入力ログまでさかのぼります。右端で最新の波形に戻ります。', 'Move left to review the retained input log. Move to the right edge to follow live input.')} data-testid="wave-history" />
+					<input type="range" min="0" max={Math.ceil(maxBackMs * 10) / 10} step="0.1" value={Math.ceil(viewBackMs * 10) / 10} oninput={moveWaveHistory} aria-label={tr('波形履歴', 'Waveform history')} title={tr('左へ動かすと保持中の入力ログまでさかのぼります。右端で最新の波形に戻ります。', 'Move left to review the retained input log. Move to the right edge to follow live input.')} data-testid="wave-history" />
 				</div>
 				{/if}
 				</div>
@@ -828,6 +908,11 @@
 							<button type="button" class:log-filter-selected={logFilter === 'press'} aria-pressed={logFilter === 'press'} onclick={() => logFilter = 'press'}>{tr('押下', 'Press')}</button>
 							<button type="button" class:log-filter-selected={logFilter === 'release'} aria-pressed={logFilter === 'release'} onclick={() => logFilter = 'release'}>{tr('解放', 'Release')}</button>
 						</div>
+						<div class="log-filter">
+							<button type="button" class:log-filter-selected={showAllLogEdges} aria-pressed={showAllLogEdges}
+								title={tr('通常は操作開始とチャタリング検知を表示します。オンにすると全エッジが表示されます。', 'Show every edge. By default, the log shows operation starts and detected chatter.')}
+								onclick={() => { showAllLogEdges = !showAllLogEdges; returnLogToNewest(); }}>{tr('全エッジ', 'All edges')}</button>
+						</div>
 						<button type="button" class="reset-log" onclick={resetLog}>{tr('リセット', 'Reset')}</button>
 					</div>
 				</div>
@@ -838,7 +923,7 @@
 						<div aria-hidden="true" style:height={`${firstRenderedLog * logRowHeight}px`}></div>
 						{#each renderedLog as entry (entry.id)}
 							<div class="log-entry-row" class:chatter-entry={entry.chatter} class:selected-log-entry={entry.id === selectedLogId}>
-								<button type="button" class="log-entry" aria-pressed={entry.id === selectedLogId} onclick={() => detailView ? showLogDetail(entry) : focusLog(entry)} data-testid="input-log-entry" data-log-id={entry.id}><b>{entry.button}</b><span>{entry.pressed ? tr('押下', 'Press') : tr('解放', 'Release')}</span><span>{entry.phase === 'press' ? tr('押下時', 'On press') : tr('解放時', 'On release')}</span><span class="log-measure"><span>{entry.interval >= 10000 ? '999.9' : (entry.interval / 10).toFixed(1)}</span><span>ms</span></span><span class="log-measure"><span>{(entry.threshold / 10).toFixed(1)}</span><span>ms</span></span><span>{entry.chatter ? tr('検知', 'Detected') : tr('通常', 'Normal')}</span></button>
+								<button type="button" class="log-entry" aria-pressed={entry.id === selectedLogId} onclick={() => detailView ? showLogDetail(entry) : focusLog(entry)} data-testid="input-log-entry" data-log-id={entry.id}><b>{entry.button}</b><span>{entry.pressed ? tr('押下', 'Press') : tr('解放', 'Release')}</span><span>{entry.phase === 'press' ? tr('押下時', 'On press') : tr('解放時', 'On release')}</span><span class="log-measure"><span>{formatLogInterval(entry.interval)}</span><span>ms</span></span><span class="log-measure"><span>{formatMilliseconds(entry.threshold / 10)}</span><span>ms</span></span><span>{entry.chatter ? tr('検知', 'Detected') : tr('通常', 'Normal')}</span></button>
 							</div>
 						{/each}
 						<div aria-hidden="true" style:height={`${(visibleLog.length - lastRenderedLog) * logRowHeight}px`}></div>
@@ -871,7 +956,7 @@
 								<span><small>{tr('検知数', 'Detected')}</small><b>{chatterCounts[i]}</b></span>
 								<span><small>{tr('割合', 'Percent')}</small><b>{percent(chatterCounts[i], buttonEdges[i])}%</b></span>
 							</div>
-							<SliderInput value={(edgeMode === 'press' ? config.iidx_button_debounce[i] : config.sdvx_keys.button_release_debounce[i]) / 10} onValueChange={(value) => setButtonDebounce(i, Math.round(value * 10))} min={0} max={16} step={0.1} id={`chatter-${edgeMode}-${i}`} compact />
+							<SliderInput value={(edgeMode === 'press' ? config.iidx_button_debounce[i] : config.sdvx_keys.button_release_debounce[i]) / 10} onValueChange={(value) => setButtonDebounce(i, value * 10)} min={0} max={16} step={0.1} id={`chatter-${edgeMode}-${i}`} compact />
 						</div>
 					</div>
 				{/each}
@@ -969,7 +1054,7 @@
 	:global(.dark) .summary.chatter strong,
 	:global(.dark) .summary.percent strong { color:#c2410c; }
 	.panel-heading { display:flex; justify-content:space-between; align-items:center; gap:10px; }
-	.log-heading-actions { display:flex; align-items:center; gap:8px; }
+	.log-heading-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:4px 6px; }
 	.log-filter { display:flex; gap:3px; }
 	.log-filter button { border:1px solid #cbd5e1; border-radius:5px; padding:2px 7px; color:#0f172a; font-size:.68rem; line-height:1.35; background:#ffffff; opacity:1; transition:background .15s ease,border-color .15s ease,color .15s ease; }
 	.log-filter button:hover { border-color:#0284c7; background:#f8fafc; }

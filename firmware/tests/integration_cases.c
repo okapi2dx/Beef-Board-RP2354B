@@ -27,6 +27,7 @@ static void digital_diagnostics_tests(void) {
  for(unsigned mode=0;mode<2;mode++) for(unsigned digital=0;digital<2;digital++) for(int direction=-1;direction<=1;direction++) {
   cfg[32]=mode;cfg[85]=digital;stable_buttons=0x401;turntable.output.direction=direction;
   button_debouncer.raw=0x203;
+  button_chatter.raw=0x203;
   update_diagnostics();
   uint16_t expected=stable_buttons;
   if(digital && direction<0)expected|=1u<<11;

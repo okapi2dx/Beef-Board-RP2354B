@@ -7,8 +7,9 @@ contextBridge.exposeInMainWorld('beefNative', {
     return () => ipcRenderer.removeListener('beef:window-visibility', listener);
   },
   selectFirmware: () => ipcRenderer.invoke('beef:select-firmware'),
-  flashFirmware: () => ipcRenderer.invoke('beef:flash-firmware'),
-  restartDfu: () => ipcRenderer.invoke('beef:restart-dfu'),
+  flashFirmware: port => ipcRenderer.invoke('beef:flash-firmware', port),
+  restartDfu: port => ipcRenderer.invoke('beef:restart-dfu', port),
+  discoverHidDevices: usage => ipcRenderer.invoke('beef:discover-hid-devices', usage),
   usbLocation: () => ipcRenderer.invoke('beef:usb-location'),
   authorizeUsbMode: () => ipcRenderer.invoke('beef:authorize-usb-mode'),
   authorizeHidIdentity: identity => ipcRenderer.invoke('beef:authorize-hid-identity', identity),

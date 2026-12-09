@@ -18,10 +18,11 @@
 	import LanguageSelect from '$lib/LanguageSelect.svelte';
 	import { initializeLocale, tr } from '$lib/types/locale.svelte';
 	import { formatDisplayVersion } from '$lib/types/version';
-	import { Command, prepareSettingsDisconnect, readBoardInfo, readFirmwareInfo, sendCommand, waitForReconnection, type FirmwareInfo } from '$lib/types/hid';
+	import { captureReconnectTarget, Command, deviceSerialNumber, isBeefDevice, prepareSettingsDisconnect, readBoardInfo, readFirmwareInfo, sendCommand, waitForReconnection, type FirmwareInfo } from '$lib/types/hid';
 	import { isRp2354bBoard, RP2354B_BEEF_PRODUCT_ID, RP2354B_BEEF_VENDOR_ID } from '$lib/types/board';
 
-	import { connectDevice, reconnectDevice, reconnectDfuDevice, onDisconnect, appState } from '$lib/types/state.svelte';
+	import { confirmDxollerBoard, discoverDxollerBoards } from '$lib/types/usb-mode';
+	import { connectDevice, reconnectDfuDevice, onDisconnect, appState } from '$lib/types/state.svelte';
 
 	const Tab = {
 		Config: 'config',
@@ -31,9 +32,41 @@
 
 	let usbMode = $state<0 | 1 | null>(null);
 	let usbModeSwitching = $state(false);
+	let usbModeDevice = $state.raw<HIDDevice | null>(null);
+	let inspectedModeBoard = $state.raw<HIDDevice | null>(null);
+	const connectedBoard = $derived(appState.device ?? inspectedModeBoard ?? usbModeDevice);
+	const connectedSerial = $derived(connectedBoard ? deviceSerialNumber(connectedBoard) : null);
+	const connectedMode = $derived(appState.device ? 'Beefboard' : inspectedModeBoard || usbMode === 1 ? 'DXOLLER' : usbMode === 0 ? 'Beefboard' : null);
+	$effect(() => {
+		if (!browserSupported) return;
+		function disconnectModeBoard(event: HIDConnectionEvent) {
+			if (!usbModeSwitching && event.device === inspectedModeBoard) inspectedModeBoard = null;
+		}
+		navigator.hid.addEventListener('disconnect', disconnectModeBoard);
+		return () => navigator.hid.removeEventListener('disconnect', disconnectModeBoard);
+	});
+	function selectConnection() {
+		return connectDevice(chooseBoard, undefined, {
+			discover: discoverDxollerBoards,
+			verify: confirmDxollerBoard,
+			select: device => {
+				inspectedModeBoard = device;
+				activeTab = Tab.DeviceInfo;
+			}
+		});
+	}
+	$effect(() => {
+		if (appState.device) inspectedModeBoard = null;
+	});
 	async function prepareUsbModeSwitch() { await prepareSettingsDisconnect(); await onDisconnect(); }
 	async function finishBeefboardSwitch(device: HIDDevice) {
-		try { await waitForReconnection(8000, { vendorId: device.vendorId, productId: device.productId }); }
+		try {
+			const serial = deviceSerialNumber(device);
+			if (serial) {
+				await connectDevice(undefined, serial);
+				if (!appState.device || deviceSerialNumber(appState.device)?.toUpperCase() !== serial.toUpperCase()) throw new Error('Board not found');
+			} else await waitForReconnection(8000, { vendorId: device.vendorId, productId: device.productId }, null, await captureReconnectTarget(device));
+		}
 		catch { appState.error = tr('モードは切り替わりました。上部の接続ボタンで設定を読み込んでください。', 'Mode switched. Use Connect to load settings.'); }
 	}
 	let browserSupported = $state(false);
@@ -48,6 +81,22 @@
 	let resetDialogOpen = $state(false);
 	let firmwareTarget = $state<'auto' | 'rp2354b' | 'at90'>('auto');
 	let lastAutoFirmwareTarget = $state<'rp2354b' | 'at90'>('at90');
+	let candidates = $state.raw<HIDDevice[]>([]);
+	let resolveBoard: ((device: HIDDevice | null) => void) | undefined;
+	let boardPickerOpen = $state(false);
+	function chooseBoard(devices: HIDDevice[]): Promise<HIDDevice | null> {
+		return new Promise(resolve => {
+			resolveBoard = resolve;
+			candidates = devices;
+			boardPickerOpen = true;
+		});
+	}
+	function finishBoardChoice(device: HIDDevice | null) {
+		resolveBoard?.(device);
+		resolveBoard = undefined;
+		boardPickerOpen = false;
+		candidates = [];
+	}
 	let lastConnectedDevice: HIDDevice | null = null;
 
 	onMount(async () => {
@@ -56,6 +105,7 @@
 		checkBrowserSupport();
 		loading = false;
 		if (window.beefNative) {
+			if (browserSupported) void selectConnection();
 			appVersion = await window.beefNative.getVersion();
 			updateInfo = await window.beefNative.checkForUpdates();
 		}
@@ -75,10 +125,6 @@
 	function connectedDeviceLabel(device: HIDDevice | null): string {
 		const controller = controllerDisplayName(device);
 		return appState.boardInfo ? `${controller} · ${appState.boardInfo.mcu}` : controller;
-	}
-
-	function deviceSerialNumber(device: HIDDevice): string | null {
-		return (device as HIDDevice & { serialNumber?: string }).serialNumber ?? null;
 	}
 
 	async function resetConfiguration(): Promise<void> {
@@ -101,13 +147,15 @@
 		appState.connecting = true;
 		appState.error = undefined;
 		try {
+			const target = await captureReconnectTarget(deviceBeforeReset);
+			await prepareSettingsDisconnect();
 			try {
-				await sendCommand(Command.ResetConfig);
+				await sendCommand(Command.ResetConfig, true);
 			} catch {
 				// Reset reboots USB immediately; the report can reject after the
 				// board has already accepted the command. Still wait for it to return.
 			}
-			await waitForReconnection(20000, reconnectIdentities, deviceBeforeReset);
+			await waitForReconnection(20000, reconnectIdentities, deviceBeforeReset, target);
 		} catch (err) {
 			appState.error = `${tr('初期化後に基板へ再接続できませんでした', 'Could not reconnect to the board after reset')}: ${err}`;
 		} finally {
@@ -170,6 +218,24 @@
     });
 </script>
 
+<AlertDialog.Root bind:open={boardPickerOpen} onOpenChange={(open) => { if (!open) finishBoardChoice(null); }}>
+	<AlertDialog.Content>
+		<AlertDialog.Header>
+			<AlertDialog.Title>{tr('接続する基板を選択', 'Select a board')}</AlertDialog.Title>
+		</AlertDialog.Header>
+		<ul class="grid gap-2">
+			{#each candidates as device, index}
+				<li><Button variant="outline" class="w-full" onclick={() => finishBoardChoice(device)}>
+					{index + 1}. {controllerDisplayName(device)} · {isBeefDevice(device) ? 'Beefboard' : 'DXOLLER'} · {deviceSerialNumber(device) || tr('シリアル番号なし', 'No serial number')}{device === connectedBoard ? ' · ' + tr('接続中', 'Connected') : ''}
+				</Button></li>
+			{/each}
+		</ul>
+		<AlertDialog.Footer>
+			<AlertDialog.Cancel>{tr('キャンセル', 'Cancel')}</AlertDialog.Cancel>
+		</AlertDialog.Footer>
+	</AlertDialog.Content>
+</AlertDialog.Root>
+
 <main class="app-shell">
 	<title>Beef Board Configurator</title>
 	<div class="app-header">
@@ -181,12 +247,12 @@
 			<Button
 				variant="outline"
 				class="reset-action-button"
-				onclick={() => appState.device ? reconnectDevice() : (appState.dfuReconnectAvailable ? reconnectDfuDevice() : connectDevice())}
-				disabled={appState.disableConfigTab || appState.connecting || usbModeSwitching || usbMode === 1}
+				onclick={() => !appState.device && appState.dfuReconnectAvailable ? reconnectDfuDevice() : selectConnection()}
+				disabled={appState.disableConfigTab || appState.connecting || usbModeSwitching}
 			>
 				{#if appState.connecting}
 					{tr('接続中…', 'Connecting…')}
-				{:else if appState.device || appState.dfuReconnectAvailable}
+				{:else if connectedBoard || appState.dfuReconnectAvailable}
 					{tr('再接続', 'Reconnect')}
 				{:else}
 					{tr('接続', 'Connect')}
@@ -245,10 +311,10 @@
 					onclick={() => { activeTab = Tab.DeviceInfo; }}
 				>
 					<div class="device-status-row">
-						<span class="device-status-icon" aria-hidden="true"><span class:connected={!!appState.device || usbMode !== null} class="status-dot"></span></span>
+						<span class="device-status-icon" aria-hidden="true"><span class:connected={!!connectedBoard} class="status-dot"></span></span>
 						<div>
-							<div class="status-title">{usbMode !== null ? 'Beefboard' : tr('ボード', 'Board')}</div>
-							<div class="status-subtitle">{appState.device ? connectedDeviceLabel(appState.device) : usbMode !== null ? tr('接続済み', 'Connected') : tr('未接続', 'Disconnected')}</div>
+							<div class="status-title">{connectedMode ?? tr('ボード', 'Board')}</div>
+							<div class="status-subtitle">{connectedBoard ? tr('接続中', 'Connected') : tr('未接続', 'Disconnected')}{connectedSerial ? ' · ' + connectedSerial : ''}</div>
 						</div>
 					</div>
 				</button>
@@ -344,29 +410,29 @@
 								<p class="device-info-eyebrow">{tr('デバイス', 'DEVICE')}</p>
 								<h2 class="icon-panel-heading"><HeadingIcon kind="board" />{tr('接続中の基板', 'Connected board')}</h2>
 							</div>
-							<span class:connected={!!appState.device || usbMode !== null} class="device-info-status">
+							<span class:connected={!!connectedBoard} class="device-info-status">
 								<span class="status-dot"></span>
-								{appState.device || usbMode !== null ? tr('接続中', 'Connected') : tr('未接続', 'Disconnected')}
+								{connectedBoard ? tr('接続中', 'Connected') : tr('未接続', 'Disconnected')}
 							</span>
 						</div>
 
-						{#if appState.device || usbMode !== null}
+						{#if connectedBoard}
 							<div class="device-hero-card">
 								<div class="device-hero-icon" aria-hidden="true">B</div>
 								<div>
 									<p>{tr('基板名', 'Board')}</p>
-									<h3>{appState.device ? connectedDeviceLabel(appState.device) : 'Beefboard'}</h3>
+									<h3>{connectedDeviceLabel(connectedBoard)}{connectedMode ? ' · ' + connectedMode : ''}</h3>
 								</div>
 							</div>
 							{/if}
 							<div class="device-info-grid">
-                                <UsbModeSwitch bind:currentMode={usbMode} bind:switching={usbModeSwitching} onBeforeSwitch={prepareUsbModeSwitch} onBeefboardReady={finishBeefboardSwitch} />
+                                <UsbModeSwitch activeBoard={appState.device ?? inspectedModeBoard} bind:currentMode={usbMode} bind:currentDevice={usbModeDevice} bind:switching={usbModeSwitching} onBeforeSwitch={prepareUsbModeSwitch} onBeefboardReady={finishBeefboardSwitch} />
 								<div class="device-info-card"><span>{tr('ファームウェア', 'Firmware')}</span><strong>{firmwareInfo?.version ? formatDisplayVersion(firmwareInfo.version) : '—'}</strong></div>
 								<div class="device-info-card"><span>{tr('マイコン', 'MCU')}</span><strong>{appState.boardInfo?.mcu ?? '—'}</strong></div>
 								<div class="device-info-card"><span>{tr('ブートローダー', 'Bootloader')}</span><strong>{appState.boardInfo?.bootloader ?? '—'}</strong></div>
-								<div class="device-info-card"><span>USB ID（VID / PID）</span><strong>{#if appState.device}VID 0x{appState.device.vendorId.toString(16).padStart(4, '0').toUpperCase()}　/　PID 0x{appState.device.productId.toString(16).padStart(4, '0').toUpperCase()}{:else}—{/if}</strong></div>
-								<div class="device-info-card"><span>{tr('USB製品名', 'USB product name')}</span><strong>{appState.device?.productName || tr('不明', 'Unknown')}</strong></div>
-								<div class="device-info-card"><span>{tr('シリアル番号', 'Serial number')}</span><strong>{(appState.device ? deviceSerialNumber(appState.device) : '') || tr('取得できません', 'Unavailable')}</strong></div>
+								<div class="device-info-card"><span>USB ID（VID / PID）</span><strong>{#if connectedBoard}VID 0x{connectedBoard.vendorId.toString(16).padStart(4, '0').toUpperCase()}　/　PID 0x{connectedBoard.productId.toString(16).padStart(4, '0').toUpperCase()}{:else}—{/if}</strong></div>
+								<div class="device-info-card"><span>{tr('USB製品名', 'USB product name')}</span><strong>{connectedBoard?.productName || tr('不明', 'Unknown')}</strong></div>
+								<div class="device-info-card"><span>{tr('シリアル番号', 'Serial number')}</span><strong>{connectedSerial || tr('取得できません', 'Unavailable')}</strong></div>
                                 {#if usbMode !== 1}
                                   <ButtonComboHelp mode={usbMode} mcu={appState.boardInfo?.mcu ?? ''} connected={!!appState.device} />
                                 {/if}
@@ -376,7 +442,7 @@
 								<span>{tr('USB HIDで基板を認識しています', 'Board detected over USB HID')}</span>
 							</div>
 						{:else if usbMode !== null}
-                            <div class="device-info-footer"><span>{usbMode === 1 ? tr('DXOLLERモードの設定は、DXOLLER Options V4.9で行ってください。', 'Configure DXOLLER mode in DXOLLER Options V4.9.') : tr('「接続」ボタンから基板の詳細情報を読み込めます。', 'Use Connect to load board details.')}</span></div>
+                            <div class="device-info-footer"><span>{usbMode === 1 ? tr('DXOLLERモードの設定にはDXOLLER Options V4.9を使います。「接続」から別の基板を選べます。', 'Use DXOLLER Options V4.9 to configure DXOLLER mode. Use Connect to select another board.') : tr('「接続」ボタンから基板の詳細情報を読み込めます。', 'Use Connect to load board details.')}</span></div>
                         {:else}
 							<div class="empty-state">
 							<h3>{tr('基板が接続されていません', 'No board connected')}</h3>
@@ -387,7 +453,7 @@
                 {#if activeTab === Tab.DeviceInfo}
                   <!-- Device information stays mounted to preserve USB switching across reconnects. -->
                 {:else if usbMode === 1 && !appState.device && activeTab !== Tab.Firmware}
-                  <div class="empty-state"><Gamepad2 size={52} strokeWidth={1.4} /><h2>{tr('DXOLLERモードで接続中', 'Connected in DXOLLER mode')}</h2><p>{tr('DXOLLERモードの設定は、DXOLLER Options V4.9で行ってください。', 'Configure DXOLLER mode in DXOLLER Options V4.9.')}</p></div>
+                  <div class="empty-state"><Gamepad2 size={52} strokeWidth={1.4} /><h2>{tr('DXOLLERモードで接続中', 'Connected in DXOLLER mode')}</h2><p>{tr('DXOLLERモードの設定にはDXOLLER Options V4.9を使います。「接続」から別の基板を選べます。', 'Use DXOLLER Options V4.9 to configure DXOLLER mode. Use Connect to select another board.')}</p></div>
 				{:else if activeTab === Tab.Config}
 					{#if appState.device}
 						<ConfigScreen active={true} bind:settingsTab={settingsSection} showTabs={false} />

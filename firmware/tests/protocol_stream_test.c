@@ -63,6 +63,17 @@ int main(void) {
   clock_ms = 20; beef_protocol_task(); assert(sends == 4 && last_id == BEEF_REPORT_DIAGNOSTICS_STREAM);
   clock_ms = 21; beef_protocol_task(); assert(sends == 5 && last_id == BEEF_REPORT_CHATTER_COUNTS);
   clock_ms = 22; beef_protocol_task(); assert(sends == 5);
+  // Contact bounce can generate edges without changing the debounced buttons.
+  report[BEEF_DIAGNOSTICS_EDGE_SEQUENCE_OFFSET] = 6;
+  beef_protocol_set_diagnostics(report);
+  accept = false;
+  beef_protocol_task();
+  assert(sends == 5);
+  accept = true;
+  beef_protocol_task();
+  assert(sends == 6 && last_id == BEEF_REPORT_DIAGNOSTICS_STREAM && last_buttons == 1);
+  beef_protocol_task();
+  assert(sends == 6);
   for (uint8_t command=6; command<=17; ++command) {
     beef_protocol_set_report(BEEF_REPORT_COMMAND, &command, 1);
     assert(last_channel == (uint8_t)((command - (command < 12 ? 6 : 12))/2));

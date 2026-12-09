@@ -35,7 +35,14 @@ public:
         bit < count ? release_windows[bit] : uint16_t(default_window_ms) * 10u);
   }
   uint16_t debounce(uint16_t buttons) {
+#ifdef __AVR__
+    extern uint32_t button_sample_us;
+    uint32_t const now = button_sample_us;
+#else
     uint32_t const now = button_time_100us_now() * 100u;
+#endif
+    if (buttons == state.raw && !(state.press_guard | state.release_guard))
+      return state.accepted;
     for (uint8_t bit = 0; bit < BUTTONS; ++bit)
       beef_button_debouncer_edge(&state, bit, (buttons & (uint16_t(1) << bit)) != 0,
         now, state.press_window_100us[bit], state.release_window_100us[bit]);

@@ -8,10 +8,14 @@ const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigat
 const listeners = new Set();
 let resolveInfo;
 let info;
-class Device { async close() {} }
+let selected = null;
+let flushes = 0;
+class Device { async open() {} async close() {} }
 const device = new Device();
+selected = device;
 globalThis.__connectionTest = {
-  detectDevice: async () => device,
+  detectDevice: async () => selected,
+  prepareSettingsDisconnect: async () => { flushes++; },
   readBoardInfo: () => info,
   restartAndWaitForReconnection: async () => {},
   waitForReconnection: async () => {}
@@ -25,7 +29,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
 try {
   let source = await readFile(new URL('./src/lib/types/state.svelte.ts', import.meta.url), 'utf8');
   source = source.replace(/import \{ DfuDevice \}[^\n]+/, 'const DfuDevice = {};')
-    .replace(/import \{[^\n]+from ['"]\$lib\/types\/hid['"];/, 'const at90ReconnectIdentities = []; const { detectDevice, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } = globalThis.__connectionTest;');
+    .replace(/import \{[^\n]+from ['"]\$lib\/types\/hid['"];/, 'const at90ReconnectIdentities = []; const { detectDevice, prepareSettingsDisconnect, readBoardInfo, restartAndWaitForReconnection, waitForReconnection } = globalThis.__connectionTest;');
   const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext } }).outputText;
   await writeFile(temporary, compileModule(js, { filename: 'state.svelte.js', generate: 'client' }).js.code);
   const { appState, connectDevice, onDisconnect } = await import(temporary.href);
@@ -61,6 +65,21 @@ try {
   assert.equal(listeners.size, 1);
   await onDisconnect();
   console.log('PASS connection state: disconnect during detection, stale report, replacement board and normal connection');
+  await onDisconnect();
+  selected = device;
+  info = Promise.resolve({ mcu: 'AT90USB1286' });
+  await connectDevice();
+  selected = null;
+  await connectDevice();
+  assert.equal(appState.device, device, 'Cancel retains the current board');
+  selected = new Device();
+  await connectDevice();
+  assert.equal(appState.device, selected);
+  assert.equal(flushes, 1, 'Changing boards waits for pending settings writes');
+  await connectDevice();
+  assert.equal(appState.device, selected);
+  assert.equal(flushes, 2, 'Reconnecting the selected board also flushes pending settings');
+
 } finally {
   if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor);
   else delete globalThis.navigator;

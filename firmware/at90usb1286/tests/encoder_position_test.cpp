@@ -3,30 +3,35 @@
 #include <stdio.h>
 
 int main() {
-  // Sensitivity 10: physical 1 count -> HID 1 count.
-  EncoderPosition full;
-  for (int i = 1; i <= 20; ++i) {
-    full.update(1, 10);
-    assert(full.get() == i);
+  EncoderPosition normal;
+  for (int count = 1; count <= 256; ++count) {
+    normal.update_milli(1, 1000);
+    assert(normal.get() == count % 256);
   }
 
-  // Sensitivity 5: physical 2 counts -> HID 1 count.
   EncoderPosition half;
-  half.update(1, 5); assert(half.get() == 0);
-  half.update(1, 5); assert(half.get() == 1);
-  half.update(1, 5); assert(half.get() == 1);
-  half.update(1, 5); assert(half.get() == 2);
+  for (int count = 1; count <= 20; ++count) {
+    half.update_milli(1, 500);
+    assert(half.get() == count / 2);
+  }
 
-  // Sensitivity 1: physical 10 counts -> HID 1 count.
-  EncoderPosition low;
-  for (int i = 0; i < 9; ++i) { low.update(1, 1); assert(low.get() == 0); }
-  low.update(1, 1); assert(low.get() == 1);
+  EncoderPosition double_speed;
+  double_speed.update_milli(1, 2000);
+  assert(double_speed.get() == 2);
+  double_speed.update_milli(-1, 2000);
+  assert(double_speed.get() == 0);
+  double_speed.update_milli(-1, 2000);
+  assert(double_speed.get() == 254);
 
-  // Reverse direction uses the same scale and wraps correctly.
-  EncoderPosition reverse;
-  reverse.update(-1, 10); assert(reverse.get() == 255);
-  reverse.update(-1, 5);  assert(reverse.get() == 254);
-  reverse.update(-1, 5);  assert(reverse.get() == 254);
+  EncoderPosition legacy;
+  legacy.update(1, 6);
+  assert(legacy.get() == 1);
+  legacy.update(1, 3);
+  assert(legacy.get() == 1);
+  legacy.update(1, 3);
+  assert(legacy.get() == 2);
+  legacy.update(-1, 10);
+  assert(legacy.get() == 0);
 
-  puts("PASS: sensitivity 10=1:1, 5=1:2, 1=1:10");
+  puts("PASS: turntable gain, fractional movement, reversal and position wrap");
 }

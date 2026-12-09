@@ -2,17 +2,19 @@
 // for information about these interfaces
 declare global {
 	interface Window {
+		beefDiscoveredBoards?: { device: HIDDevice; serialNumber: string }[];
 		beefNative?: {
+			discoverHidDevices?(usage: 1 | 2): Promise<void>;
 			getWindowVisibility?: () => Promise<boolean>;
 			onWindowVisibility?: (callback: (visible: boolean) => void) => () => void;
 			selectFirmware(): Promise<{ name: string; bytes: number; commitHash: string | null; version: string | null } | null>;
-			flashFirmware(): Promise<{
+			flashFirmware(port: string | null): Promise<{
 				success: boolean;
 				exitCode: number | null;
 				restartSuccess: boolean;
 				restartExitCode: number | null;
 			}>;
-			restartDfu(): Promise<{ success: boolean; exitCode: number | null }>;
+			restartDfu(port: string | null): Promise<{ success: boolean; exitCode: number | null }>;
 			usbLocation?(): Promise<string>;
 			authorizeUsbMode?(): Promise<number>;
 			authorizeHidIdentity(identity: { vendorId: number; productId: number }): Promise<number>;

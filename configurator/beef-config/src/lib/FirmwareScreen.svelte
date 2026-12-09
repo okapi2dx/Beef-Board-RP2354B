@@ -8,8 +8,8 @@
   import { Progress } from '$lib/components/ui/progress';
   import * as AlertDialog from '$lib/components/ui/alert-dialog';
   import { ATMEL_MAX_TRANSFER_SIZE, DfuDevice } from '$lib/types/dfu';
-  import { at90ReconnectIdentities, Command, readFirmwareInfo, sendCommand, waitForReconnection, type FirmwareInfo } from '$lib/types/hid';
-  import { appState, onDisconnect } from '$lib/types/state.svelte';
+  import { at90ReconnectIdentities, captureReconnectTarget, Command, readFirmwareInfo, sendCommand, waitForReconnection, type FirmwareInfo } from '$lib/types/hid';
+  import { appState, getDfuReconnectTarget, onDisconnect } from '$lib/types/state.svelte';
   import { formatDisplayVersion } from '$lib/types/version';
 
   let firmwareInfo = $state<FirmwareInfo | null>(null);
@@ -75,7 +75,9 @@
     appState.disableConfigTab = true;
     navigator.hid.removeEventListener('disconnect', onDisconnect);
     try {
+      const target = await captureReconnectTarget(appState.device);
       await sendCommand(Command.Bootloader);
+      appState.dfuTarget = target;
       await onDisconnect();
       appState.disableConfigTab = true;
       message = '書き込みモードへ切り替えました。数秒後に「書き込みモードの機器に接続」を押してください。';
@@ -123,15 +125,17 @@
 
   async function restartAfterFlash(current: DfuDevice) {
     message = '書き込みが完了しました。基板の再接続を待っています…';
+    const target = await getDfuReconnectTarget();
     let restartError: unknown;
-    try { await current.startApplication(); }
+    try { await current.startApplication(); appState.dfuReconnectAvailable = false; }
     catch (err) { restartError = err; }
     try {
-      await waitForReconnection(20000, at90ReconnectIdentities);
+      await waitForReconnection(20000, at90ReconnectIdentities, null, target);
       device = undefined;
       await current.device.close().catch(() => {});
       finished = false;
       appState.dfuReconnectAvailable = false;
+      appState.dfuTarget = null;
       message = '書き込みが完了し、基板に自動再接続しました。';
     } catch (err) {
       message = '書き込みは完了しましたが、再接続できませんでした。';

@@ -1,3 +1,4 @@
+import { deviceSerialNumber, discoverNativeHid } from './hid';
 import { featureReportPayload } from './feature-report';
 
 const MAGIC = [66, 69, 69, 70, 85, 83, 66, 49]; // BEEFUSB1
@@ -52,37 +53,73 @@ const multipleBoards = 'Beefboardが複数検出されました。1台だけ接�
 export async function usbLocation(device: HIDDevice): Promise<string> {
   if (!window.beefNative?.usbLocation) throw new UsbModeError('USB接続先を確認できる最新版のアプリを使用してください。');
   const output = await window.beefNative.usbLocation();
-  const rows = output.trim().split(/\r?\n/).filter(Boolean);
-  if (rows.length > 1) throw new UsbModeError(multipleBoards);
+  const rows = output.trim().split(/\r?\n/).filter(row => row && !row.startsWith('03EB2FFB:'));
+  const serial = deviceSerialNumber(device)?.toUpperCase();
+  if (!serial && rows.length > 1) throw new UsbModeError(multipleBoards);
   const identity = [device.vendorId, device.productId].map(n => n.toString(16).padStart(4, '0')).join('').toUpperCase();
-  const row = rows[0]?.toUpperCase();
+  const matches = rows.map(row => row.toUpperCase()).filter(row =>
+    row.startsWith(identity + ':') && (!serial || row.endsWith(':' + serial)));
+  if (matches.length > 1) throw new UsbModeError('同じシリアル番号の基板が複数あります。対象の基板だけを接続してください。');
+  const row = matches[0];
   if (!row?.startsWith(identity + ':') || !row.slice(9)) throw new Error('USB接続先を確認できません。');
   return row.slice(9);
 }
 
-export async function discoverUsbMode(allowPermission = false, refreshPermission = false): Promise<UsbModeConnection | null> {
-  let devices = (await navigator.hid.getDevices()).filter(hasUsbModeFeature);
+export async function discoverUsbMode(allowPermission = false, refreshPermission = false, targetSerial?: string): Promise<UsbModeConnection | null> {
+  const matches = (devices: HIDDevice[]) => devices.filter(device =>
+    hasUsbModeFeature(device) && (!targetSerial || deviceSerialNumber(device)?.toUpperCase() === targetSerial.toUpperCase()));
+  let devices = matches(await navigator.hid.getDevices());
   if (allowPermission && (!devices.length || refreshPermission)) {
-    if (window.beefNative?.authorizeUsbMode) await window.beefNative.authorizeUsbMode();
-    else await navigator.hid.requestDevice({ filters: usbModeFilters });
-    devices = (await navigator.hid.getDevices()).filter(hasUsbModeFeature);
+    if (window.beefNative?.discoverHidDevices) devices = matches(await discoverNativeHid(2));
+    else {
+      if (window.beefNative?.authorizeUsbMode) await window.beefNative.authorizeUsbMode();
+      else await navigator.hid.requestDevice({ filters: usbModeFilters });
+      devices = matches(await navigator.hid.getDevices());
+    }
   }
   if (devices.length > 1) throw new UsbModeError(multipleBoards);
   if (!devices.length) return null;
   return { device: devices[0], info: await readUsbMode(devices[0]) };
 }
-export async function waitForUsbMode(target: UsbMode, expectedLocation: string, signal?: AbortSignal, timeoutMs = 15000): Promise<UsbModeConnection> {
+async function probeDxollerBoard(device: HIDDevice): Promise<boolean> {
+  const wasOpen = device.opened;
+  try {
+    return (await readUsbMode(device)).current === 1;
+  } catch {
+    return false;
+  } finally {
+    if (!wasOpen && device.opened) await timed(device.close()).catch(() => {});
+  }
+}
+
+export async function discoverDxollerBoards(): Promise<HIDDevice[]> {
+  const devices = window.beefNative?.discoverHidDevices
+    ? await discoverNativeHid(2)
+    : await navigator.hid.getDevices();
+  const candidates = [...new Set(devices.filter(hasUsbModeFeature))];
+  const confirmed = await Promise.all(candidates.map(probeDxollerBoard));
+  return candidates.filter((_, index) => confirmed[index]);
+}
+
+export async function confirmDxollerBoard(device: HIDDevice): Promise<void> {
+  const present = async () => (await timed(navigator.hid.getDevices())).includes(device);
+  if (!await present() || !await probeDxollerBoard(device) || !await present()) {
+    throw new Error('選択したDXOLLER基板が見つかりません。接続を確認して選び直してください。');
+  }
+}
+
+export async function waitForUsbMode(target: UsbMode, expectedLocation: string, signal?: AbortSignal, timeoutMs = 15000, targetSerial?: string): Promise<UsbModeConnection> {
   const deadline = Date.now() + timeoutMs;
   let nextPermission = Date.now() + 600;
   while (Date.now() < deadline && !signal?.aborted) {
     try {
       const allow = Date.now() >= nextPermission;
       if (allow) nextPermission = Date.now() + 2000;
-      const found = await discoverUsbMode(allow && !!window.beefNative?.authorizeUsbMode, true);
+      const found = await discoverUsbMode(allow && !!(window.beefNative?.discoverHidDevices || window.beefNative?.authorizeUsbMode), true, targetSerial);
       if (found?.info.status === 2) throw new UsbModeError('起動モードの保存に失敗しました。');
       if (found && found.info.current === target && found.info.saved === target && found.info.status === 0) {
         if (await usbLocation(found.device) !== expectedLocation) {
-          throw new UsbModeError('切替前と異なる基板またはUSBポートを検出しました。元の基板だけを接続してください。');
+          throw new UsbModeError('切替前と異なる基板またはUSBポートを検出しました。元のUSBポートを確認してください。');
         }
         if (!signal?.aborted && found.device.opened) return found;
       }

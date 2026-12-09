@@ -5,7 +5,7 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { ORIGIN, trusted, allowedDevice } = require('./policy.cjs');
 const { waitForHidDevice } = require('./hid-chooser.cjs');
-const { createFlasher } = require('./native-flash.cjs');
+const { createFlasher, matchesDfuPort } = require('./native-flash.cjs');
 const { checkForUpdate, checkForFirmwareUpdate, formatReleaseVersion } = require('./update-check.cjs');
 
 const startupLogPath = path.join(os.tmpdir(), 'Beef Board Configurator-startup.log');
@@ -95,6 +95,15 @@ async function start() {
   startupLog('start entered');
   const noPhysicalUsb = process.env.BEEF_TEST_NO_USB === '1';
   let usbModeGrantPending = false;
+  let configDiscovery = null;
+  async function readUsbLocation() {
+    const script = fs.readFileSync(path.join(__dirname, 'usb-location.ps1'), 'utf8');
+    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const exec = require('node:util').promisify(require('node:child_process').execFile);
+    const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
+      { windowsHide: true, timeout: 8000 });
+    return stdout;
+  }
   const flasher = createFlasher(app.isPackaged ? path.join(process.resourcesPath, 'avrdude') : path.join(__dirname, '../beef-tool/avrdude'));
   const authorize = event => {
     if (event.sender !== window?.webContents || event.senderFrame !== window.webContents.mainFrame || !trusted(event.senderFrame.url)) throw new Error('Unauthorized');
@@ -105,16 +114,51 @@ async function start() {
     const result = await dialog.showOpenDialog(window, { title: 'BEEF BOARD用ファームウェアを選択', properties: ['openFile'], filters: [{ name: 'Intel HEX', extensions: ['hex'] }] });
     return flasher.select(result.canceled ? null : result.filePaths[0]);
   });
-  ipcMain.handle('beef:flash-firmware', async event => {
+  ipcMain.handle('beef:flash-firmware', async (event, port) => {
     authorize(event);
-    return flasher.flash(text => { if (!window.webContents.isDestroyed()) window.webContents.send('beef:flash-log', text); });
+    return flasher.flash(text => { if (!window.webContents.isDestroyed()) window.webContents.send('beef:flash-log', text); },
+      async () => matchesDfuPort(await readUsbLocation(), port));
   });
-  ipcMain.handle('beef:restart-dfu', async event => {
+  ipcMain.handle('beef:restart-dfu', async (event, port) => {
     authorize(event);
-    return flasher.restartDfu(text => { if (!window.webContents.isDestroyed()) window.webContents.send('beef:flash-log', text); });
+    return flasher.restartDfu(text => { if (!window.webContents.isDestroyed()) window.webContents.send('beef:flash-log', text); },
+      async () => matchesDfuPort(await readUsbLocation(), port));
+  });
+  ipcMain.handle('beef:discover-hid-devices', async (event, usage) => {
+    authorize(event);
+    if (usage !== 1 && usage !== 2) throw new Error('Unsupported HID usage');
+    if (configDiscovery) return;
+    // Chromium grants one physical HID device per request. Use the first
+    // enumeration as a snapshot and grant each supported board in turn.
+    const discovery = { usage, remaining: null, serialNumber: '' };
+    configDiscovery = discovery;
+    const contents = event.sender;
+    try {
+      await contents.executeJavaScript('window.beefDiscoveredBoards = []');
+      do {
+        const found = await contents.executeJavaScript(
+          'navigator.hid.requestDevice({filters:[' +
+          '{vendorId:65261,productId:0,usagePage:65515,usage:' + usage + '},' +
+          '{vendorId:65261,productId:3,usagePage:65515,usage:' + usage + '},' +
+          '{vendorId:7375,productId:4120,usagePage:65515,usage:' + usage + '},' +
+          '{vendorId:7375,productId:32840,usagePage:65515,usage:' + usage + '}' +
+          ']}).then(devices=>{window.beefDiscoveryResult=devices;return devices.length>0;})', true);
+        if (found) {
+          await contents.executeJavaScript(
+            'window.beefDiscoveredBoards.push(...window.beefDiscoveryResult.map(device=>({device,serialNumber:' +
+            JSON.stringify(discovery.serialNumber) + '}))); delete window.beefDiscoveryResult;');
+        } else {
+          await contents.executeJavaScript('delete window.beefDiscoveryResult');
+          break;
+        }
+      } while (discovery.remaining?.size);
+    } finally {
+      configDiscovery = null;
+    }
   });
   ipcMain.handle('beef:authorize-hid-identity', async (event, identity) => {
     authorize(event);
+    if (configDiscovery) return 0;
     const supported = [[0xfeed, 0x0000], [0xfeed, 0x0003], [0x1ccf, 0x1018], [0x1ccf, 0x8048]];
     if (!identity || !supported.some(([vendorId, productId]) =>
       identity.vendorId === vendorId && identity.productId === productId)) throw new Error('Unsupported HID identity');
@@ -125,16 +169,11 @@ async function start() {
   });
   ipcMain.handle('beef:usb-location', async event => {
     authorize(event);
-    const script = fs.readFileSync(path.join(__dirname, 'usb-location.ps1'), 'utf8');
-    const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const exec = require('node:util').promisify(require('node:child_process').execFile);
-    const { stdout } = await exec(powershell, ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, timeout: 8000 });
-    return stdout;
+    return readUsbLocation();
   });
   ipcMain.handle('beef:authorize-usb-mode', async event => {
     authorize(event);
-    if (usbModeGrantPending) return 0;
+    if (usbModeGrantPending || configDiscovery) return 0;
     usbModeGrantPending = true;
     try {
       // Fixed identity/usage allowlist. MI04 is independent of settings MI03.
@@ -202,6 +241,17 @@ async function start() {
       if (noPhysicalUsb) return callback('');
       if (!trusted(details.frame?.url)) return callback('');
       const devices = details.deviceList.filter(device => allowedDevice(type, device));
+      if (type === 'hid' && configDiscovery) {
+        const candidates = devices.filter(device => device.collections?.some(
+          collection => collection.usagePage === 0xffeb && collection.usage === configDiscovery.usage));
+        if (!candidates.length) return callback('');
+        configDiscovery.remaining ??= new Set(candidates.map(device => device.deviceId));
+        const next = candidates.find(device => configDiscovery.remaining.has(device.deviceId));
+        if (!next) return callback('');
+        configDiscovery.remaining.delete(next.deviceId);
+        configDiscovery.serialNumber = next.serialNumber || '';
+        return callback(next.deviceId);
+      }
       if (!devices.length && type === 'usb') {
         callback('');
         await dialog.showMessageBox(window, { type: 'info', title: '機器が見つかりません',
@@ -220,14 +270,14 @@ async function start() {
       if (type === 'hid' && usbModeGrantPending) return callback('');
       try {
         const result = await dialog.showMessageBox(window, { title: '接続する機器', message: 'BEEF BOARDを選択してください。',
-          buttons: [...devices.map((d, i) => `${i + 1}: ${d.name || d.productName || 'AT90USB1286 DFU'} ${d.serialNumber || ''}`), 'キャンセル'],
+          buttons: [...devices.map((d, i) => `${i + 1}: ${d.name || d.productName || 'AT90USB1286 DFU'} ${d.serialNumber || (type === 'hid' ? '(シリアル番号なし)' : '')}`), 'キャンセル'],
           cancelId: devices.length, defaultId: 0 });
         callback(devices[result.response]?.deviceId || '');
       } catch { callback(''); }
     });
   }
   startupLog('creating BrowserWindow');
-  window = new BrowserWindow({ width: 980, height: 740, minWidth: 720, minHeight: 560, show: false,
+  window = new BrowserWindow({ width: 980, height: 740, useContentSize: true, minWidth: 720, minHeight: 560, show: false,
     title: 'Beef Board Configurator', autoHideMenuBar: true,
     webPreferences: { session: ses, preload: path.join(__dirname, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
 
