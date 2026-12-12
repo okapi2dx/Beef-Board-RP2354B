@@ -2,6 +2,14 @@
 
 Beef Board RP2354B の基板設計、ファームウェア、Windows 用 Configurator をまとめたプロジェクトです。Configurator は、RP2354B と従来の AT90USB1286 の2種類のマイコンを搭載した基板に対応します。
 
+## 基板 R1
+
+[KiCad 10 設計データ](hardware/) · [全77点の部品表](hardware/BOM_R1_77.csv) · [実装図](hardware/PCBWay/Top_R1.svg) · [PCBWay用ZIP](hardware/PCBWay/Beef-Board-PCBWay-R1.zip)
+
+R1は表面実装45点、挿入実装30点の計75点です。J60・J61は実装しません。L60の位置とパッド寸法が変わっているため、Gerber、穴加工、[実装用BOM](hardware/PCBWay/BOM_PCBWay_R1.csv)、配置表は同じ版でそろえてください。
+
+**製造前に[検査結果と残る確認事項](hardware/README_R1.md)を確認してください。** 取付穴やコネクタ周辺で配置余白が重なる箇所が7件あります。実機動作は未確認です。
+
 ## 開発とソースコードの由来
 
 基板、ファームウェア、Configurator の設計・実装・デバッグ・文書作成に AI を活用しています。仕様と設計の採用判断はプロジェクト管理者が行います。実機での確認状況は各ファームウェアの README に記載しています。

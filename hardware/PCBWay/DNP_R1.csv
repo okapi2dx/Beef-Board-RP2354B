@@ -1,0 +1,3 @@
+﻿Designator,Value,Reason
+J60,RESET HEADER,"User-specified DNP; retain PCB pads, do not install"
+J61,BOOTSEL HEADER,"User-specified DNP; retain PCB pads, do not install"

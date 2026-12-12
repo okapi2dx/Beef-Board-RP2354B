@@ -1,0 +1,6 @@
+R1 | Beef Board RP2354B | Engineering review before manufacture
+Use the complete R1 files together. Do not reuse previous Gerbers, drills, stencil or placement data.
+75 components per board, top side. 45 SMT in Centroid_SMT_R1.csv and 30 THT in Placement_THT_R1.csv. THT coordinates use the footprint origin, usually pin 1. Use Top_R1.svg for reference only. Origin at bottom left, mm, X right, Y up. Rotations per KiCad. J60 and J61 are DNP. Fit all 15 four-pin headers.
+J3 is 2-pin JST PH 2.00 mm. J33 and J34 are 3-pin JST PH 2.00 mm. All XH headers are genuine JST vertical 2.50 mm. No substitutions without approval.
+J1 and J4 are vertical GT-USB-7038A, H=9.3 mm, through-hole, no paste. J1 data, J4 auxiliary. Use SMA for D1, band on pad 1. U1 pin 1 is at the upper right in the top view. Solder U1 exposed pad to GND. Y1 signal pins 1/3. J2 shunt is a separate accessory and is not included in the fitted BOM.
+Before release, review the placement proof and confirm clearance between J16 and J43 and at H1/J31, H2/J32, H2/J8, H3/J43, H4/J10 and H4/J41. Seven KiCad courtyard errors remain. Actual mounting hardware is unspecified. Check fit with the enclosure and mating connectors. Please return any questions before manufacture.

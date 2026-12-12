@@ -1,0 +1,292 @@
+{
+    "$schema": "https://schemas.kicad.org/erc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-12T23:48:37",
+    "ignored_checks": [
+        {
+            "description": "Global label only appears once in the schematic",
+            "key": "single_global_label"
+        },
+        {
+            "description": "Four connection points are joined together",
+            "key": "four_way_junction"
+        },
+        {
+            "description": "SPICE model issue",
+            "key": "simulation_model_issue"
+        },
+        {
+            "description": "Assigned footprint doesn't match footprint filters",
+            "key": "footprint_filter"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning"
+    ],
+    "kicad_version": "10.0.6",
+    "sheets": [
+        {
+            "path": "/",
+            "uuid_path": "/1e9bc2a6-0f82-47e8-acf2-17dda61c6c0b",
+            "violations": [
+                {
+                    "description": "Input pin not driven by any Output pins",
+                    "items": [
+                        {
+                            "description": "Symbol U1 ピン 33 [SWCLK, Input, Line]",
+                            "pos": {
+                                "x": 5.2451,
+                                "y": 1.6764
+                            },
+                            "uuid": "55dde8cf-792b-435d-9450-5e501399e2fd"
+                        }
+                    ],
+                    "severity": "error",
+                    "type": "pin_not_driven"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q1 [2N7002]",
+                            "pos": {
+                                "x": 0.3048,
+                                "y": 1.8669
+                            },
+                            "uuid": "68df8348-7404-4631-8ead-5a75bb80929a"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q7 [2N7002]",
+                            "pos": {
+                                "x": 0.3048,
+                                "y": 2.2098
+                            },
+                            "uuid": "f536392c-a95e-4a24-9b4d-eb4e46feafec"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル 'USB_C_Receptacle_USB2.0_16P' が、ライブラリ 'Connector' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル J1 [USB_C_Receptacle_USB2.0_16P]",
+                            "pos": {
+                                "x": 0.3556,
+                                "y": 0.4445
+                            },
+                            "uuid": "03274a86-4624-4d9f-a7af-80c86b0a0ef5"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル 'USB_C_Receptacle_USB2.0_16P' が、ライブラリ 'Connector' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル J4 [USB_C_Receptacle_USB2.0_16P]",
+                            "pos": {
+                                "x": 0.3556,
+                                "y": 1.1176
+                            },
+                            "uuid": "35943c5e-0a98-4cc7-8cd0-250bd7f0e8cd"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q2 [2N7002]",
+                            "pos": {
+                                "x": 0.5842,
+                                "y": 1.8669
+                            },
+                            "uuid": "d987cf6d-91db-47a7-9173-161e5aab8980"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q8 [2N7002]",
+                            "pos": {
+                                "x": 0.5842,
+                                "y": 2.2098
+                            },
+                            "uuid": "fe650e48-66bd-4998-b067-99b86135dc1d"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q3 [2N7002]",
+                            "pos": {
+                                "x": 0.8763,
+                                "y": 1.8669
+                            },
+                            "uuid": "6313cad3-4105-4bf0-949e-2198886f6d9b"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q9 [2N7002]",
+                            "pos": {
+                                "x": 0.8763,
+                                "y": 2.2098
+                            },
+                            "uuid": "f49655ba-dbc3-4f77-be67-386feea30029"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q4 [2N7002]",
+                            "pos": {
+                                "x": 1.1557,
+                                "y": 1.8669
+                            },
+                            "uuid": "26c5f72c-f751-4b00-9419-4be66988aac5"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q10 [2N7002]",
+                            "pos": {
+                                "x": 1.1557,
+                                "y": 2.2098
+                            },
+                            "uuid": "0fb48560-b9c7-4959-bb8d-f50a53e98cd1"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q5 [2N7002]",
+                            "pos": {
+                                "x": 1.4351,
+                                "y": 1.8669
+                            },
+                            "uuid": "7fae5833-f1e9-4904-8f72-1c40cc6a5510"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q11 [2N7002]",
+                            "pos": {
+                                "x": 1.4351,
+                                "y": 2.2098
+                            },
+                            "uuid": "ab9ede2a-cd2a-4cff-86a9-9e63861a5cd9"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "シンボル '2N7002' が、ライブラリ 'Transistor_FET' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル Q6 [2N7002]",
+                            "pos": {
+                                "x": 1.7145,
+                                "y": 1.8669
+                            },
+                            "uuid": "2e058132-c98d-44ed-9106-13849d418720"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                },
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "ラベル 'SWCLK'",
+                            "pos": {
+                                "x": 5.2451,
+                                "y": 1.6764
+                            },
+                            "uuid": "b35b9596-c206-40cc-afe5-07560dea1148"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                },
+                {
+                    "description": "Label connected to only one pin",
+                    "items": [
+                        {
+                            "description": "ラベル 'SWDIO'",
+                            "pos": {
+                                "x": 5.2451,
+                                "y": 1.7018
+                            },
+                            "uuid": "c4ec679d-5f3f-4b04-ad36-5d536cd25b18"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "isolated_pin_label"
+                },
+                {
+                    "description": "シンボル 'RP2354B' が、ライブラリ 'MCU_RaspberryPi' のコピーと一致しません",
+                    "items": [
+                        {
+                            "description": "シンボル U1 [RP2354B]",
+                            "pos": {
+                                "x": 5.4991,
+                                "y": 1.4478
+                            },
+                            "uuid": "31879f81-67d4-41b0-9f62-67d196881019"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "lib_symbol_mismatch"
+                }
+            ]
+        }
+    ],
+    "source": "Beef-Board-RP2354B.kicad_sch"
+}
