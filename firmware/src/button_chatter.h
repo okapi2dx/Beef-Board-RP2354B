@@ -109,7 +109,8 @@ static inline void beef_record_raw_edge(beef_button_chatter_t *state,
   // Preserve exact intervals throughout the 16 ms diagnostic phase.
   int const precise = elapsed_us < BEEF_CHATTER_OBSERVATION_US;
   uint32_t const units = precise ? elapsed_us : elapsed_us / 100u;
-  uint16_t const interval = (units > 9999u ? 10000u : (uint16_t)units) | 0x8000u;
+  // The 10000 sentinel is for coarse 100 us ticks only. All precise values fit in 14 bits.
+  uint16_t const interval = (!precise && units > 9999u ? 10000u : (uint16_t)units) | 0x8000u;
   ++state->event_sequence;
   unsigned const slot = (state->event_sequence % BEEF_CHATTER_HISTORY_COUNT) * 3u;
   if (state->history_count < BEEF_CHATTER_HISTORY_COUNT) ++state->history_count;

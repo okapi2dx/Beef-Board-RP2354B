@@ -93,6 +93,17 @@ int main(void) {
   assert(wire[3] == 0x80u && (wire[4] | (wire[5] << 8)) == (0x8000u | 300u));
   assert(wire[6] == 0x10u && (wire[7] | (wire[8] << 8)) == (0x8000u | 590u));
   assert(wire[9] == 0x90u && (wire[10] | (wire[11] << 8)) == (0x8000u | 490u));
+  // Preserve the entire precise window, including 10.001 through 15.999 ms.
+  const uint32_t us[] = {9999u, 10000u, 10001u, 12500u, 15999u, 16000u, 999900u, 1000000u, 2000000u};
+  for (unsigned i = 0; i < sizeof(us) / sizeof(us[0]); ++i) {
+    beef_button_chatter_init(&burst, 0);
+    beef_record_raw_edge(&burst, 0, 1, 30000u);
+    beef_record_raw_edge(&burst, 0, 0, 30000u + us[i]);
+    assert(beef_button_chatter_report(&burst, 0, &raw, wire) == 2 && raw == 0);
+    const uint32_t expected = us[i] < 16000u ? us[i] : (us[i] >= 1000000u ? 10000u : us[i] / 100u);
+    assert(wire[6] == (us[i] < 16000u ? 0x10u : 0u));
+    assert((wire[7] | ((uint32_t)wire[8] << 8)) == (0x8000u | expected));
+  }
   puts("PASS button chatter: candidates, active thresholds, phase attribution, zero setting, wrap");
   return 0;
 }
