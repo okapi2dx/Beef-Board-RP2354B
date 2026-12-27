@@ -2,13 +2,26 @@
 
 Beef Board RP2354B の基板設計、ファームウェア、Windows 用 Configurator をまとめたプロジェクトです。Configurator は、RP2354B と従来の AT90USB1286 の2種類のマイコンを搭載した基板に対応します。
 
-## 基板 R1
+## 基板 R2
 
-[KiCad 10 設計データ](hardware/) · [全77点の部品表](hardware/BOM_R1_77.csv) · [実装図](hardware/PCBWay/Top_R1.svg) · [PCBWay用ZIP](hardware/PCBWay/Beef-Board-PCBWay-R1.zip)
+[KiCad 10 設計データ](hardware/) · [全77点の部品表](hardware/BOM_R2_77.csv) · [実装図](hardware/PCBWay/Top_R2.svg) · [PCBWay用ZIP](hardware/PCBWay/Beef-Board-PCBWay-R2.zip)
 
-R1は表面実装45点、挿入実装30点の計75点です。J60・J61は実装しません。L60の位置とパッド寸法が変わっているため、Gerber、穴加工、[実装用BOM](hardware/PCBWay/BOM_PCBWay_R1.csv)、配置表は同じ版でそろえてください。
+R2は表面実装45点、挿入実装30点の計75点です。J60・J61は実装しません。J40・J41の配線を変更したため、Gerber、穴加工、[実装用BOM](hardware/PCBWay/BOM_PCBWay_R2.csv)、配置表は同じ版でそろえてください。
 
-**製造前に[検査結果と残る確認事項](hardware/README_R1.md)を確認してください。** 取付穴やコネクタ周辺で配置余白が重なる箇所が7件あります。実機動作は未確認です。
+**製造前に[検査結果と残る確認事項](hardware/README_R2.md)を確認してください。** 取付穴やコネクタ周辺で配置余白が重なる箇所が7件あります。実機動作は未確認です。
+
+### RGB LEDの配線（J40・J41）
+
+USB端子を上にして部品面から見ると、J40とJ41の端子は左から1・2・3番です。1番は角の丸い四角形のパッドです。
+
+| R2の端子 | 1番 DATA | 2番 +5 V | 3番 GND |
+|---|---|---|---|
+| J40 ターンテーブル | GPIO1（3.3 V） | VAUX_5V | GND |
+| J41 センターバー | GPIO0（3.3 V） | VAUX_5V | GND |
+
+**R1とR2で1番と2番が逆です。** R2にはJ41の下に「REV R2」と「D + G」の印字があります。R1は1番が+5 V、2番がDATA、3番がGNDです。R1用に1番と2番を入れ替えたケーブルは、R2で使う前にAT90版の並びに戻してください。USBをすべて抜いてから配線を確認してください。
+
+R2はAT90版のTT_LED・DAO_BARと同じピン順です。DATAはRP2354Bからの3.3 V出力です。接続するLEDの入力電圧仕様を確認してください。
 
 ## 開発とソースコードの由来
 
