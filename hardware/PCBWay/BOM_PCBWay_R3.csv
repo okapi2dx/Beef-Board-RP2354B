@@ -29,3 +29,4 @@
 28,"C60,C61",2,Samsung Electro-Mechanics,CL05A475MP5NRNC,"4.7uF 10V X5R, 0402",Capacitor_SMD:C_0402_1005Metric,SMD,LCSC C23733. Exact MPN only. Approval required for any substitution.
 29,C3,1,Samsung Electro-Mechanics,CL21A475KAQNNNE,"4.7uF, 25V, X5R, 10%, 0805",Capacitor_SMD:C_0805_2012Metric,SMD,LCSC C1779. Exact MPN only. Approval required for any substitution.
 30,C2,1,Samsung Electro-Mechanics,CL21A106KPFNNNE,"10uF 10V X5R, 0805",Capacitor_SMD:C_0805_2012Metric,SMD,LCSC C17024. Exact MPN only. Approval required for any substitution.
+31,C1,1,Samsung Electro-Mechanics,CL21B225KOFNNNE,"2.2uF 16V X7R 10%, 0805, U3 input bypass",Capacitor_SMD:C_0805_2012Metric,SMD,LCSC C28234. Exact MPN only. Approval required for any substitution.

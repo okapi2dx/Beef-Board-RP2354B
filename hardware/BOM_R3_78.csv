@@ -1,4 +1,5 @@
 ﻿Reference,Value,Qty,Population,Manufacturer,MPN,LCSC,Footprint,Mounting
+C1,2.2uF,1,FIT,Samsung Electro-Mechanics,CL21B225KOFNNNE,C28234,Capacitor_SMD:C_0805_2012Metric,SMT
 C10,15pF,1,FIT,Samsung Electro-Mechanics,CL10C150JB8NNNC,C1644,Capacitor_SMD:C_0603_1608Metric,SMT
 C11,15pF,1,FIT,Samsung Electro-Mechanics,CL10C150JB8NNNC,C1644,Capacitor_SMD:C_0603_1608Metric,SMT
 C2,10uF,1,FIT,Samsung Electro-Mechanics,CL21A106KPFNNNE,C17024,Capacitor_SMD:C_0805_2012Metric,SMT
