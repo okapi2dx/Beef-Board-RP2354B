@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse,struct,subprocess
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--build',type=Path,required=True);p.add_argument('--nm',default='C:/Program Files (x86)/GNU Arm Embedded Toolchain/10 2021.10/bin/arm-none-eabi-nm.exe');a=p.parse_args();d=a.build
 binary=(d/'beef_board_rp2354b.bin').read_bytes();elf=(d/'beef_board_rp2354b.elf').read_bytes();assert elf[:4]==b'\x7fELF' and struct.unpack_from('<H',elf,18)[0]==40
-assert b'Beefboard-RP2354B-V1.02\0' in binary and b'DXOLLER V1.02' in binary
+assert b'Beefboard-RP2354B-V1.03\0' in binary and b'DXOLLER V1.03' in binary
 u=(d/'beef_board_rp2354b.uf2').read_bytes();assert len(u)%512==0;blocks=len(u)//512;seen=set();memory={}
 for i in range(0,len(u),512):
  start,magic,flags,target,size,number,count,family=struct.unpack_from('<8I',u,i)

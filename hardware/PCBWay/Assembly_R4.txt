@@ -1,0 +1,10 @@
+R4 | Beef Board RP2354B | Engineering review before manufacture
+Use the complete R4 files together. Do not reuse previous Gerbers, drills, stencil or placement data.
+80 components per board, top side. 50 SMT in Centroid_SMT_R4.csv and 30 THT in Placement_THT_R4.csv. THT coordinates use the footprint origin, usually pin 1. Use Top_R4.svg for reference only. Origin at bottom left, mm, X right, Y up. Rotations per KiCad. J60 and J61 are DNP. Fit all 15 four-pin headers.
+Fit U4 SN74AHCT125PWR with pin 1 at the upper left (USB at top), C12 100 nF and R64/R65 10k.
+Fit C1 (2.2 uF, 16 V, X7R, 0805) at the input of U3. Pin 1 is VBUS_5V and pin 2 is GND.
+Fit Ensheng ESWF vertical headers per BOM (3 PH at 2.00 mm and 24 XH at 2.50 mm). JST in footprint names identifies the PCB pattern only. Confirm keying, pin 1 and mating fit on the first article. No substitutions without approval.
+L60: fit XR XRIM201612S3R4MBCA. The AOTA footprint name refers to existing pads. The R4 pad gap is 1.00 mm vs 0.50 mm in the XR recommendation. Review terminal overlap and solder joints before volume assembly. The part has no winding mark. The PCB dot cannot verify the winding direction. Prototype evaluation required.
+J1 and J4 are vertical GT-USB-7038A, H=9.3 mm, through-hole, no paste. J1 data, J4 auxiliary. Use SMA for D1, band on pad 1. U1 pin 1 is at the upper right in the top view. Solder U1 exposed pad to GND. Y1 signal pins 1/3. J2 shunt is a separate accessory and is not included in the fitted BOM.
+J40 and J41 both use pin 1 DATA (buffered at VAUX_5V), pin 2 +5 V, pin 3 GND. Check the REV R4 and D + G marks below J41. R1 had power and data reversed.
+Before release, review the placement proof and confirm clearance between J16 and J43 and at H1/J31, H2/J32, H2/J8, H3/J43, H4/J10 and H4/J41. Seven KiCad courtyard errors remain. Actual mounting hardware is unspecified. Check fit with the enclosure and mating connectors. Please return any questions before manufacture.

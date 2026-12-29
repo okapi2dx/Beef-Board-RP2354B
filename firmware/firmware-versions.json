@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "firmwares": {
     "rp2354b": {
-      "version": "1.0.2",
-      "asset": "Beef-Board-RP2354B-V1.02.uf2"
+      "version": "1.0.3",
+      "asset": "Beef-Board-RP2354B-V1.03.uf2"
     },
     "at90": {
       "version": "1.0.2",

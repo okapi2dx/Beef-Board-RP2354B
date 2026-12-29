@@ -1,17 +1,17 @@
-# Beef Board RP2354B firmware (V1.00)
+# Beef Board RP2354B firmware V1.03
 
-This is native RP2354B firmware built with the Pico SDK. It preserves the Beef Board HID configuration and controller behavior. The GPIO mapping was checked against the RP2354B PCB and matching schematic on 2026-09-25. The later routing cleanup keeps all footprints and vias in place.
+[Configurator同梱UF2（DXOLLER対応）](../configurator/beef-config/static/firmware/Beef-Board-RP2354B.uf2) はRP2354B用です。ビルド時は `-DBEEF_DXOLLER_COMPAT=ON` で同梱版、OFFで標準版を選択します。AT90USB1286はV1.02のままです。
 
-## Download / ダウンロード
+## R4とWS2813B
 
-配布用ファームウェアはこのフォルダーに直接置かず、[V1.00リリースページ](https://github.com/okapi2dx/Beef-Board-RP2354B/releases/tag/V1.00)に掲載しています。使っている基板に合ったファイルを選んでください。
+GP1（J40）とGP0（J41）の両方で[WS2813B-Bのタイミング表](https://datasheet.lcsc.com/datasheet/pdf/67fb2082c2b2a54a58d5864af244d7b8.pdf#page=3)を使用します。実機の末尾型番は未確認です。24 bit GRB、MSB先頭、PIO 12.5 MHz、16サイクル/bit、781.25 kbit/sです。150 MHz時は分周比12で、1ビットが1.28 µsです。
 
-| 基板 | 配布ファイル | 書き込み方法 |
+| bit | High | Low |
 |---|---|---|
-| RP2354B | [`Beef-Board-RP2354B.uf2`](https://github.com/okapi2dx/Beef-Board-RP2354B/releases/download/V1.00/Beef-Board-RP2354B.uf2) | BOOTSELモードのUSBドライブへコピー |
-| AT90USB1286 | [`Beef-Board-AT90USB1286.hex`](https://github.com/okapi2dx/Beef-Board-RP2354B/releases/download/V1.00/Beef-Board-AT90USB1286.hex) | Windows ConfiguratorでDFU書き込み |
+| 0 | 320 ns | 960 ns |
+| 1 | 640 ns | 640 ns |
 
-Release firmware downloads are hosted on GitHub Releases. This directory contains source code, build instructions and tests; generated UF2, HEX and ELF files are not tracked here. For a debug ELF, build the firmware locally.
+両方のDMA完了から600 µs待ち、FIFOとシフトレジスタの最大9ワード（276.48 µs）を差し引いても323 µs以上のリセット時間を見込みます。時間は設計値です。実機での信号と点灯は未確認です。5 V系の出力には[R4のU4](../hardware/README_R4.md)が必要です。
 
 ## Source contents
 
@@ -24,7 +24,7 @@ Release firmware downloads are hosted on GitHub Releases. This directory contain
 - 11 button inputs with immediate first press/release. B1–B7 have separate press and release guard settings from 0.0 to 16.0 ms in 0.1 ms steps. The accepted edge starts its corresponding guard window; reverse edges inside the window are suppressed. A reverse raw state that persists until expiry is adopted at expiry. Zero disables that guard. AT90 and RP use the same state machine. Button mapping, keyboard/joystick HID reports and diagnostics remain supported.
 - 11 button LED outputs with the original brightness, fade and host-lighting logic. Software PWM runs at 100 Hz.
 - Encoder 1 turntable handling on GP21/GP20. Encoder 2 pins GP3/GP2 are initialized but have no behavior in the original firmware either.
-- Two WS2812 outputs on GP1/GP0, using PIO and nonblocking DMA, with independently adjustable 0–255 LEDs on each output (defaults: 24 turntable LEDs and 16 center-bar LEDs; 0 disables the output). J42 (UART A, GP18/GP19) drives a Phoenixwan turntable ring and J43 (UART B, GP22/GP23) drives a Phoenixwan center bar at 115200 baud.
+- Two WS2813B outputs on GP1/GP0, using PIO and nonblocking DMA, with independently adjustable 0–255 LEDs on each output (defaults: 24 turntable LEDs and 16 center-bar LEDs; 0 disables the output). J42 (UART A, GP18/GP19) drives a Phoenixwan turntable ring and J43 (UART B, GP22/GP23) drives a Phoenixwan center bar at 115200 baud.
 - HID configuration reports and settings journaled across the last two 4 KB sectors of the RP2354B's 2 MB flash. Both settings sectors are excluded from the linked program region. The prior single-sector format is imported in place.
 - HID bootloader command enters the RP2350 ROM BOOTSEL USB mode. The restart command uses the watchdog reset.
 
@@ -43,9 +43,9 @@ GP18/GP19 (J42) and GP22/GP23 (J43) use `GPIO_FUNC_UART_AUX` (function 11) for U
 
 The Configurator's RP2354B-only **Use legacy Phoenixwan** switch enables or stops UART lighting control for the old Phoenixwan ring and center bar. It is saved in the spare byte of the firmware's flash settings record; The enable flag is checksum-protected in flash record format 3; format 2 records remain readable and migrate automatically. Existing records default to enabled to preserve prior behavior. Disabling UART control cannot send an off command, so peripherals may keep their last LED state until changed or reset.
 
-The ring uses native modes 1–7 for the Configurator's Static, Spin, Shift, Rainbow Static, Rainbow Reactive, Reactive and Breathing effects. In legacy mode, the Configurator labels these **Solid, Rotation, Shift, Fixed Rainbow, Rotating Rainbow, Trigger and Breath**. It always shows all three HSB controls and disables the controls unsupported by each mode; each −/+ action sends one relative adjustment command. Spin and synchronous rainbow receive motion direction; synchronous rainbow also receives an estimated speed. The legacy center bar is presented as a fixed light with direct HSB −/+ controls and a selectable count of Off or centered 2–16 LEDs. WS2812 outputs continue to use the complete Configurator effects.
+The ring uses native modes 1–7 for the Configurator's Static, Spin, Shift, Rainbow Static, Rainbow Reactive, Reactive and Breathing effects. In legacy mode, the Configurator labels these **Solid, Rotation, Shift, Fixed Rainbow, Rotating Rainbow, Trigger and Breath**. It always shows all three HSB controls and disables the controls unsupported by each mode; each −/+ action sends one relative adjustment command. Spin and synchronous rainbow receive motion direction; synchronous rainbow also receives an estimated speed. The legacy center bar is presented as a fixed light with direct HSB −/+ controls and a selectable count of Off or centered 2–16 LEDs. WS2813B outputs continue to use the complete Configurator effects.
 
-The published UART command list has relative H/S/B steps but no absolute color query, color reset or step size. The ring and center-bar −/+ controls send relative commands directly, and their current absolute colors cannot be displayed or guaranteed after power cycling or peripheral reset. The protocol also has no ring off or direct HID RGB command, center-bar mode selection, moving pattern or per-pixel RGB command. For exact output use the board's WS2812 outputs. Physical Phoenixwan hardware has not yet been connected for validation.
+The published UART command list has relative H/S/B steps but no absolute color query, color reset or step size. The ring and center-bar −/+ controls send relative commands directly, and their current absolute colors cannot be displayed or guaranteed after power cycling or peripheral reset. The protocol also has no ring off or direct HID RGB command, center-bar mode selection, moving pattern or per-pixel RGB command. For exact output use the board's WS2813B outputs. Physical Phoenixwan hardware has not yet been connected for validation.
 
 ## Build
 
@@ -89,7 +89,7 @@ python firmware/tests/run_tests.py
 
 It covers the production input/lighting/storage logic and extracted hardware-adapter functions with mocked USB, GPIO, DMA and flash. Cases include wraparound, all delay values, USB backpressure, 255 pixels, tail clearing, power loss during sector rollover, retries, legacy settings import, and sequence rollover. App tests run with `npm --prefix configurator/beef-config test` and desktop tests with `npm --prefix configurator/desktop test`.
 
-These checks do not replace physical-board validation of USB enumeration, GPIO/encoder signals, WS2812 timing and persistent settings after an actual power cycle. Update both the UF2 and Configurator to use this revision together.
+These checks do not replace physical-board validation of USB enumeration, GPIO/encoder signals, WS2813B timing and persistent settings after an actual power cycle. Update both the UF2 and Configurator to use this revision together.
 
 The V1.00 validation run also passed Svelte type checking, web/desktop builds, all app regression suites, 13 desktop unit tests, and headless UI checks for turntable feedback, button mapping, interrupt diagnostics and RP2354B settings/UF2/BOOTSEL. The packaged Electron app started successfully and served the exact matching UF2 through its local protocol. UI checks use mocked HID devices and do not flash hardware.
 

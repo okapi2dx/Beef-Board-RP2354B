@@ -110,3 +110,4 @@ subprocess.run([sys.executable, str(tests / "at90_lighting_test.py")], check=Tru
 subprocess.run([sys.executable, str(tests / "at90_rgb_diagnostics_test.py")], check=True)
 
 subprocess.run([sys.executable, str(tests / "at90_reset_test.py")], check=True)
+subprocess.run([sys.executable, str(tests / "ws2813b_timing_test.py")], check=True)

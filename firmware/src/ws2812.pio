@@ -1,12 +1,16 @@
+; WS2813B at 781.25 kbit/s. Four cycles high for 0, eight for 1.
+; At 12.5 MHz the nominal high/low times are 320/960 and 640/640 ns.
 .program ws2812
+.define public CYCLES_PER_BIT 16
+.define public BIT_RATE 781250
 .side_set 1
 
 .wrap_target
 bitloop:
-    out x, 1       side 0 [2]
-    jmp !x do_zero side 1 [1]
+    out x, 1       side 0 [7]
+    jmp !x do_zero side 1 [3]
 do_one:
-    jmp bitloop    side 1 [4]
+    jmp bitloop    side 1 [3]
 do_zero:
-    nop            side 0 [4]
+    nop            side 0 [3]
 .wrap

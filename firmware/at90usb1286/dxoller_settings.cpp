@@ -587,7 +587,7 @@ dx_result dxoller_settings_exchange(dx_session *s,const uint8_t request[64],uint
     out[0]=14;memcpy(out+3,software_id,12);out[14]=dxoller_role();
   } else if(p[1]==0x0d && p[0]==2) {
     #if BEEF_DX_RP2354B
-    static const char board[]="Beefboard-RP2354B-V1.02";
+    static const char board[]="Beefboard-RP2354B-V1.03";
 #else
     static const char board[]="Beefboard-AVR-V1.02";
 #endif

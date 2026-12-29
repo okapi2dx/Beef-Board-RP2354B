@@ -159,7 +159,8 @@ static uint ws2812_sm_init(uint pin) {
   sm_config_set_sideset_pins(&c, pin);
   sm_config_set_out_shift(&c, false, true, 24);
   sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
-  sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (800000.0f * 10.0f));
+  // Integer divider at 150 MHz keeps every bit above the 1.25 us minimum.
+  sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (ws2812_BIT_RATE * ws2812_CYCLES_PER_BIT));
   pio_gpio_init(rgb_pio, pin);
   pio_sm_set_consecutive_pindirs(rgb_pio, sm, pin, 1, true);
   pio_sm_init(rgb_pio, sm, (uint)program_offset, &c);
@@ -184,9 +185,9 @@ static void update_rgb_leds(uint32_t now) {
     if (dma_channel_is_busy(dma_tt) || dma_channel_is_busy(dma_bar)) return;
     rgb_transmitting = false; rgb_latching = true; rgb_dma_done_us = time_us_32();
   }
-  // DMA completion precedes the final FIFO/shifter bits. Allow their 270 us
-  // plus the WS2812 reset low time, without blocking input scanning or USB.
-  if (rgb_latching && (uint32_t)(time_us_32()-rgb_dma_done_us)<400) return;
+  // DMA completion precedes the final FIFO/shifter bits. Allow 9 x 24 x 1.28 us
+  // plus a WS2813B reset low time of at least 280 us, without blocking input scanning or USB.
+  if (rgb_latching && (uint32_t)(time_us_32()-rgb_dma_done_us)<600) return;
   rgb_latching = false;
   const uint8_t *cfg = beef_config_store_data();
   if (!beef_lighting_due(now, rgb_last_frame, cfg[CFG_LED_REFRESH])) return;

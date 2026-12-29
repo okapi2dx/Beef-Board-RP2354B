@@ -64,7 +64,9 @@ int main(void){
  uint32_t old=ring_words[23];assert(old!=0);
  cfg[80]=1;fake_us=40000;update_rgb_leds(40);assert(dma_starts==1 && ring_words[23]==old);
  dma_busy=false;update_rgb_leds(40);assert(dma_starts==1);
- fake_us=41000;update_rgb_leds(41);assert(dma_starts==2 && dma_count[0]==24 && ring_words[23]==0);
+ // Wait for the joined FIFO, shifter and WS2813B reset even after DMA is idle.
+ fake_us=40599;update_rgb_leds(40);assert(dma_starts==1);
+ fake_us=40600;update_rgb_leds(40);assert(dma_starts==2 && dma_count[0]==24 && ring_words[23]==0);
  dma_busy=false;fake_us=60000;update_rgb_leds(60);fake_us=61000;update_rgb_leds(61);
  assert(dma_starts==3 && dma_count[0]==1);
  puts("PASS integration: USB backpressure/TT release, mode switching, physical diagnostics, PWM fade/inversion, nonblocking DMA and tail clearing");
