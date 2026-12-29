@@ -2,14 +2,14 @@
 
 Beef Board RP2354B の基板設計、ファームウェア、Windows 用 Configurator をまとめたプロジェクトです。Configurator は、RP2354B と従来の AT90USB1286 の2種類のマイコンを搭載した基板に対応します。
 
-## 基板 R4
+## 基板 R5
 
-[KiCad 10 設計データ](hardware/) · [検査結果・変更点](hardware/README_R4.md) · [実装図](hardware/PCBWay/Top_R4.svg) · [接続図](docs/wiring/connection-guide.png)
+[KiCad 10 設計データ](hardware/) · [検査結果・変更点](hardware/README_R5.md) · [実装図](hardware/PCBWay/Top_R5.svg) · [接続図](docs/wiring/connection-guide.png)
 
-R4ではJ40・J41にSN74AHCT125PWRを追加し、WS2813B用のデータを5 V系に変換します。端子の位置とピン順はR3と同じです。[RP2354Bファーム V1.03](firmware/)で信号の時間幅とリセット待ちを変更しました。R3以前の基板に書き込んでも出力電圧は変わりません。
+R5ではJ40・J41の5 V信号用に小型のNexperia 74HCT2G32DC,125を使い、各出力に100 Ωを直列に入れています。端子の位置とピン順はR4と共通です。[RP2354Bファーム V1.03](firmware/)をそのまま使えます。R3以前の基板に書き込んでも出力電圧は変わりません。
 
-- [JLCPCB用一式](hardware/JLCPCB/Beef-Board-R4-JLCPCB-Full-Coilank.zip) · [BOM](hardware/JLCPCB/R4-BOM.csv) · [CPL](hardware/JLCPCB/R4-CPL.csv) · [発注時の確認事項](hardware/JLCPCB/)
-- [PCBWay用一式](hardware/PCBWay/Beef-Board-PCBWay-R4.zip) · [全82点の部品表（XR仕様）](hardware/BOM_R4_82.csv)
+- [JLCPCB用一式](hardware/JLCPCB/Beef-Board-R5-JLCPCB-Full-Coilank.zip) · [BOM](hardware/JLCPCB/R5-BOM.csv) · [CPL](hardware/JLCPCB/R5-CPL.csv) · [発注時の確認事項](hardware/JLCPCB/)
+- [PCBWay用一式](hardware/PCBWay/Beef-Board-PCBWay-R5.zip) · [全84点の部品表（XR仕様）](hardware/BOM_R5_84.csv)
 
 表面実装50点、挿入実装30点の計80点です。J60・J61は不実装です。実装先でL60などの型番と配置表の基準が異なります。同じ一式から発注してください。取付穴・コネクタ周辺に配置余白の重なりが7件あり、実機試験は未実施です。
 
@@ -17,12 +17,12 @@ R4ではJ40・J41にSN74AHCT125PWRを追加し、WS2813B用のデータを5 V系
 
 USB端子を上にして部品面から見たときの左からの並びです。AT90版のTT_LED・DAO_BARと同じ順です。
 
-| R4の端子 | 1番 DATA | 2番 +5 V | 3番 GND |
+| R5の端子 | 1番 DATA | 2番 +5 V | 3番 GND |
 |---|---|---|---|
-| J40 ターンテーブル | GPIO1 → U4D → 5 V系 | VAUX_5V | GND |
-| J41 センターバー | GPIO0 → U4C → 5 V系 | VAUX_5V | GND |
+| J40 ターンテーブル | GPIO1 → U4A → R66 → 5 V系 | VAUX_5V | GND |
+| J41 センターバー | GPIO0 → U4B → R67 → 5 V系 | VAUX_5V | GND |
 
-**R1は1番が電源、2番がDATAです。** R2〜R4ではこの2本が逆です。USBをすべて抜き、R1用に入れ替えたケーブルはAT90版の並びに戻してください。R4はJ41の下の「REV R4」と「D + G」で識別できます。
+**R1は1番が電源、2番がDATAです。** R2〜R5ではこの2本が逆です。USBをすべて抜き、R1用に入れ替えたケーブルはAT90版の並びに戻してください。R5はJ41の左下の「REV R5」と「D + G」で識別できます。
 
 ## 開発とソースコードの由来
 

@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "BEEF-BOARD")(type "KiCad")(uri "${KIPRJMOD}/BEEF-BOARD.kicad_sym")(options "")(descr "Beef Board RGB logic"))
+)

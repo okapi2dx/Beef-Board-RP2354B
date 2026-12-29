@@ -2,7 +2,7 @@
 
 [Configurator同梱UF2（DXOLLER対応）](../configurator/beef-config/static/firmware/Beef-Board-RP2354B.uf2) はRP2354B用です。ビルド時は `-DBEEF_DXOLLER_COMPAT=ON` で同梱版、OFFで標準版を選択します。AT90USB1286はV1.02のままです。
 
-## R4とWS2813B
+## R4・R5とWS2813B
 
 GP1（J40）とGP0（J41）の両方で[WS2813B-Bのタイミング表](https://datasheet.lcsc.com/datasheet/pdf/67fb2082c2b2a54a58d5864af244d7b8.pdf#page=3)を使用します。実機の末尾型番は未確認です。24 bit GRB、MSB先頭、PIO 12.5 MHz、16サイクル/bit、781.25 kbit/sです。150 MHz時は分周比12で、1ビットが1.28 µsです。
 
@@ -11,7 +11,7 @@ GP1（J40）とGP0（J41）の両方で[WS2813B-Bのタイミング表](https://
 | 0 | 320 ns | 960 ns |
 | 1 | 640 ns | 640 ns |
 
-両方のDMA完了から600 µs待ち、FIFOとシフトレジスタの最大9ワード（276.48 µs）を差し引いても323 µs以上のリセット時間を見込みます。時間は設計値です。実機での信号と点灯は未確認です。5 V系の出力には[R4のU4](../hardware/README_R4.md)が必要です。
+両方のDMA完了から600 µs待ち、FIFOとシフトレジスタの最大9ワード（276.48 µs）を差し引いても323 µs以上のリセット時間を見込みます。時間は設計値です。実機での信号と点灯は未確認です。R4と[R5](../hardware/README_R5.md)はそれぞれU4で5 V系に変換します。両版とも出力の反転設定は不要です。
 
 ## Source contents
 
