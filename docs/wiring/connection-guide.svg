@@ -11257,7 +11257,7 @@ L30.3710 4.0700
 <rect x="1170" y="962" width="630" height="124" rx="10" fill="#1b293b" stroke="#a7b2c4"/><text x="1190" y="996" class="head" style="fill:#a7b2c4">その他</text>
 <text x="1190" y="1030" class="body">J60：リセット　J61：BOOTSEL</text>
 <text x="1190" y="1059" class="body">J33・J34：アナログ入力</text>
-<text x="40" y="982" class="sub">J40・J41 は部品面から見て左から 1・2・3 番です。J41 の下に「REV R5」と「D + G」の印字があります。</text>
-<text x="40" y="1029" class="head" style="fill:#ffc969">R1 と R2〜R5 では J40・J41 の電源と信号が逆です。</text>
-<text x="40" y="1070" class="body">R1 は 1 番が +5 V、2 番が DATA です。USB を抜いてから基板の版とケーブルの配線を確認してください。</text>
+<text x="40" y="982" class="sub">J41 の左下に「REV R5」、その右に「D + G」の印字があります。</text>
+<text x="40" y="1029" class="head" style="fill:#ffc969">J40・J41 は左から 1 番 DATA、2 番 +5 V、3 番 GND です。</text>
+<text x="40" y="1070" class="body">USB を抜いてから、基板のピン番号とケーブルの配線を確認してください。</text>
 </svg>
